@@ -1,0 +1,269 @@
+"""Frozen common-panel sensory prediction; no imagined outcome is a factual label.
+
+Existing observation_panel/place_fields own recording and model loading. This
+module owns complete-episode splits, recursive sensory metrics and train-only
+baselines. It does not execute alternate commands or certify physical control.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from ..dmlab.ca3_action_memory import FiniteActionMemory, advance_scalar_ca3
+
+
+def file_sha256(path):
+    """Stream large panel/checkpoint files on the runtime's Python 3.10."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def valid_starts(valid, done, episode, horizon, selected_episodes):
+    """Every observation and action in a forecast stays in one valid episode."""
+    if horizon < 1 or len(valid) != len(done) or len(valid) != len(episode):
+        raise ValueError("Require positive horizon and aligned temporal arrays")
+    starts = []
+    selected = set(selected_episodes)
+    for start in range(len(valid) - horizon):
+        stop = start + horizon
+        if (int(episode[start]) in selected and bool(valid[start:stop + 1].all())
+                and not bool(done[start:stop].any())
+                and bool((episode[start:stop + 1] == episode[start]).all())):
+            starts.append(start)
+    return np.asarray(starts, dtype=np.int64)
+
+
+def sensory_metrics(prediction, target):
+    """Keep zero coordinates, active coordinates and active events separate."""
+    prediction, target = np.asarray(prediction), np.asarray(target)
+    if prediction.shape != target.shape or not np.isfinite(prediction).all():
+        raise ValueError("Finite predictions must match the target shape")
+    active = target > 0
+    squared = (prediction - target) ** 2
+    event = active.any(axis=-1)
+    def mean_or_none(values):
+        return float(values.mean()) if values.size else None
+    return {
+        "rows": len(target), "coordinates": int(target.size),
+        "active_coordinates": int(active.sum()), "active_events": int(event.sum()),
+        "mse": mean_or_none(squared), "active_mse": mean_or_none(squared[active]),
+        "zero_mse": mean_or_none(squared[~active]), "active_event_mse": mean_or_none(squared[event]),
+    }
+
+
+def fit_state_only(source, target, ridge=1e-3):
+    """Train-only standardized affine ridge baseline, including intercept.
+
+    This diagnostic is not a resource-matched substitute for a production arm.
+    All statistics and coefficients are fit on declared training episodes.
+    """
+    if len(source) < 2 or ridge <= 0:
+        raise ValueError("State-only fit needs at least two train pairs and positive ridge")
+    x, y = source.double(), target.double()
+    mean, scale = x.mean(0), x.std(0, unbiased=False).clamp_min(1e-6)
+    x = (x - mean) / scale
+    intercept = y.mean(0)
+    y = y - intercept
+    if x.shape[0] < x.shape[1]:
+        weights = x.T @ torch.linalg.solve(x @ x.T + ridge * torch.eye(len(x), device=x.device), y)
+    else:
+        weights = torch.linalg.solve(x.T @ x + ridge * torch.eye(x.shape[1], device=x.device), x.T @ y)
+    def predict(value):
+        return (((value.double() - mean) / scale) @ weights + intercept).to(value)
+    return predict
+
+
+@torch.no_grad()
+def evaluate_stream(memory, predictor, dg, bypass, actions, valid, done, episode,
+                    train_episodes, test_episodes, horizons=(1, 2, 4, 8, 16, 32, 64),
+                    source_stride=1, batch_size=128, strata=None):
+    """Evaluate factual action prefixes with recursively predicted sensory input.
+
+    Inputs are one stream [T,...]; action/done at t produced observation t+1.
+    The final action has no outcome in the existing panel and is never scored.
+    Optional strata are certified per-source boolean masks, not training inputs.
+    """
+    train_episodes, test_episodes = set(train_episodes), set(test_episodes)
+    if not train_episodes or not test_episodes or train_episodes & test_episodes:
+        raise ValueError("Train/test episode sets must be nonempty and disjoint")
+    if source_stride < 1 or batch_size < 1:
+        raise ValueError("Stride and batch_size must be positive")
+    count = len(dg)
+    if not all(len(x) == count for x in (bypass, actions, valid, done, episode)):
+        raise ValueError("Panel arrays must align")
+    if dg.ndim != 2 or dg.shape[1] != memory.n_dg or (dg < 0).any():
+        raise ValueError("DG must contain nonnegative postthreshold activity")
+    if not torch.isfinite(dg).all() or not torch.isfinite(bypass).all():
+        raise ValueError("Sensory arrays must be finite")
+    if ((actions < 0) | (actions >= memory.action_count)).any():
+        raise ValueError("Forecast actions must be executed IDs, not reset sentinels")
+    if actions.is_floating_point() or actions.dtype == torch.bool:
+        raise ValueError("Executed action IDs require an integer dtype")
+    device = dg.device
+    scalar = dg.new_zeros(1, memory.n_dg, memory.expanded)
+    state = dg.new_zeros(1, memory.state_size)
+    scalars, states, silent_gaps = [], [], []
+    gap = 0
+    for t in range(count):
+        reset = t == 0 or bool(done[t - 1]) or not bool(valid[t - 1]) or episode[t] != episode[t - 1]
+        if reset:
+            scalar.zero_(); state.zero_(); gap = 0
+        previous = memory.action_count if reset else int(actions[t - 1])
+        scalar = advance_scalar_ca3(scalar, dg[t:t + 1], memory.repeat)
+        state = memory.advance(state, dg[t:t + 1], torch.tensor([previous], device=device))
+        scalars.append(scalar.clone()); states.append(state.clone())
+        gap = 0 if bool(dg[t].gt(0).any()) else gap + 1
+        silent_gaps.append(gap)
+    scalars, states = torch.cat(scalars), torch.cat(states)
+    train = valid_starts(valid, done, episode, 1, train_episodes)
+    if len(train) < 2:
+        raise ValueError("No sufficient valid training support for heldout baselines")
+    features = torch.cat((scalars.flatten(1), bypass), dim=-1)
+    fitted = fit_state_only(features[train], torch.cat((dg[train + 1], bypass[train + 1]), -1))
+    frequency = dg[train + 1].mean(0)
+    support = torch.bincount(actions[train].long(), minlength=memory.action_count).cpu().tolist()
+    rows = []
+    supplied_strata = strata or {}
+    if any(len(mask) != count for mask in supplied_strata.values()):
+        raise ValueError("Strata must align with source observations")
+    for horizon in sorted(set(horizons)):
+        test = valid_starts(valid, done, episode, horizon, test_episodes)[::source_stride]
+        training_words = {
+            tuple(actions[t:t + horizon].cpu().tolist())
+            for t in valid_starts(valid, done, episode, horizon, train_episodes)
+        }
+        if not len(test):
+            rows.append({"horizon": horizon, "status": "no_valid_test_windows", "rows": 0})
+            continue
+        predictions, baseline = [], []
+        for offset in range(0, len(test), batch_size):
+            index = test[offset:offset + batch_size]
+            word = torch.stack([actions[t:t + horizon] for t in index])
+            if predictor is not None:
+                imagined = predictor.imagine(memory, scalars[index], states[index], bypass[index], word)
+                predictions.append(torch.cat((imagined[0][:, -1], imagined[1][:, -1]), -1))
+            scalar_state, bypass_state = scalars[index], bypass[index]
+            for _ in range(horizon):
+                prediction = fitted(torch.cat((scalar_state.flatten(1), bypass_state), -1))
+                bypass_state = prediction[:, memory.n_dg:]
+                scalar_state = advance_scalar_ca3(scalar_state, prediction[:, :memory.n_dg].clamp_min(0), memory.repeat)
+            baseline.append(prediction)
+        target = dg[test + horizon].cpu().numpy()
+        target_bypass = bypass[test + horizon].cpu().numpy()
+        alternatives = {
+            "zero": (np.zeros_like(target), None),
+            "persistence": (dg[test].cpu().numpy(), bypass[test].cpu().numpy()),
+            "training_frequency": (frequency.expand(len(test), -1).cpu().numpy(), None),
+            "fitted_state_only": (torch.cat(baseline)[:, :memory.n_dg].cpu().numpy(),
+                                  torch.cat(baseline)[:, memory.n_dg:].cpu().numpy()),
+        }
+        if predictor is not None:
+            predicted = torch.cat(predictions).cpu().numpy()
+            alternatives["trained_model"] = (predicted[:, :memory.n_dg], predicted[:, memory.n_dg:])
+        masks = {"all": np.ones(len(test), dtype=bool),
+                 "long_DG_silent_gap": np.asarray(silent_gaps)[test] >= memory.expanded,
+                 "absent_from_calibration_action_words": np.asarray([
+                     tuple(actions[t:t + horizon].cpu().tolist()) not in training_words for t in test
+                 ]),
+                 **{name: np.asarray(mask, dtype=bool)[test] for name, mask in supplied_strata.items()}}
+        for name, (pred_dg, pred_bypass) in alternatives.items():
+            for stratum, selected in masks.items():
+                row = dict(horizon=horizon, model=name, stratum=stratum,
+                           **sensory_metrics(pred_dg[selected], target[selected]))
+                row["bypass_mse"] = (float(((pred_bypass[selected] - target_bypass[selected]) ** 2).mean())
+                                     if pred_bypass is not None and selected.any() else None)
+                rows.append(row)
+    return {"metrics": rows, "train_pairs": len(train), "training_action_support": support,
+            "episode_split": {"train": sorted(train_episodes), "test": sorted(test_episodes)},
+            "missing_certified_strata": sorted({"free_space", "wall_contact", "repeated_landmark", "loop_route_merge"} - set(supplied_strata)),
+            "scope": "factual common-panel prediction; no executed alternate-command evidence",
+            "action_word_scope": "absence from calibration panel is not absence from prior online training",
+            "state_only_baseline": "train-only affine ridge 0.001 with recursive DG and bypass, not parameter matched"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--study", type=Path, required=True)
+    parser.add_argument("--run-dir", type=Path, required=True)
+    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--panel", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--train-episodes", type=int, nargs="+", required=True)
+    parser.add_argument("--test-episodes", type=int, nargs="+", required=True)
+    parser.add_argument("--horizons", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 64])
+    parser.add_argument("--source-stride", type=int, default=1)
+    args = parser.parse_args()
+    if not os.environ.get("SLURM_JOB_ID"):
+        raise RuntimeError("Model/environment loading must run in a Slurm compute job")
+    from .place_fields import load_policy_env
+    from .submit_place_field_sweep import workspace_path
+    from sample_factory.algo.utils.rl_utils import prepare_and_normalize_obs
+    from hpc_runs.intrmotiv_study import load_study
+    study = load_study(args.study)
+    run_name = args.run_dir.name.removeprefix("00_")
+    expected = {run.name: run for run in study.expand_runs()}
+    if run_name not in expected:
+        raise ValueError("Run directory does not identify a declared StudySpec cell")
+    output = workspace_path(args.output, "Prediction audit")
+    if output.exists():
+        raise FileExistsError(output)
+    with np.load(args.panel, allow_pickle=False) as archive:
+        data = {key: archive[key] for key in archive.files}
+    cfg, env, _, actor, checkpoint, device = load_policy_env(args.run_dir, 1, False, 0, args.checkpoint)
+    try:
+        if getattr(cfg, "study_id", None) != study.study_id:
+            raise ValueError("Checkpoint configuration and StudySpec identities differ")
+        actor.eval()
+        keys = [key for key in data if key.startswith("obs_")]
+        with torch.no_grad():
+            encoded = torch.stack([actor.forward_head(prepare_and_normalize_obs(actor, {
+                key[4:]: torch.as_tensor(data[key][t], device=device) for key in keys
+            })).detach() for t in range(len(data["dones"]))])
+        core = actor.core
+        memory = getattr(core, "action_memory", None)
+        if memory is None:
+            memory_cfg = copy.copy(cfg); memory_cfg.ca3_action_memory = "scalar"
+            memory = FiniteActionMemory(memory_cfg).to(device)
+        predictor = getattr(core, "action_memory_prediction", None)
+        reports = []
+        for stream in range(encoded.shape[1]):
+            done = np.asarray(data["dones"][:, stream], dtype=bool)
+            episode = np.r_[0, np.cumsum(done[:-1])]
+            head = encoded[:, stream]
+            strata = {key.removeprefix("stratum_"): value[:, stream]
+                      for key, value in data.items() if key.startswith("stratum_")}
+            reports.append(evaluate_stream(
+                memory, predictor, head[:, :memory.n_dg], head[:, memory.n_dg:memory.n_dg + core.bypass_size],
+                torch.as_tensor(data["actions"][:, stream], device=device).reshape(-1),
+                np.ones(len(done), dtype=bool), done, episode,
+                args.train_episodes, args.test_episodes, args.horizons, args.source_stride, strata=strata))
+        result = {**study.provenance(), "analysis_schema": "intrmotiv/action-prediction-audit/v1",
+                  "run_name": run_name, "checkpoint": str(checkpoint),
+                  "checkpoint_sha256": file_sha256(checkpoint), "panel": str(args.panel),
+                  "panel_sha256": file_sha256(args.panel), "streams": reports,
+                  "diagnostic_source_sha256": file_sha256(__file__),
+                  "resources": {"model_parameters": sum(p.numel() for p in actor.parameters()),
+                                "transport_parameters": sum(p.numel() for p in memory.parameters()),
+                                "prediction_parameters": sum(p.numel() for p in predictor.parameters()) if predictor else 0,
+                                "additional_state_floats_per_stream": memory.state_size,
+                                "additional_worker_features": memory.feature_size},
+                  "encoded_sensory_sha256": hashlib.sha256(encoded[:, :, :memory.n_dg + core.bypass_size].cpu().numpy().tobytes()).hexdigest()}
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+    finally:
+        env.close()
+
+
+if __name__ == "__main__":
+    main()

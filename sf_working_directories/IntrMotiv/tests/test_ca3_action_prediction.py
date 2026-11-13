@@ -1,0 +1,93 @@
+"""Episode integrity and heldout-baseline checks for sensory diagnostics."""
+
+from types import SimpleNamespace
+import hashlib
+
+import numpy as np
+import pytest
+import torch
+
+from sf_working_directories.IntrMotiv.dmlab.ca3_action_memory import (
+    ActionMemoryPrediction, FiniteActionMemory,
+)
+from sf_working_directories.IntrMotiv.evaluation.ca3_action_prediction import (
+    evaluate_stream, file_sha256, fit_state_only, sensory_metrics, valid_starts,
+)
+from sf_working_directories.IntrMotiv.evaluation.observation_panel import save_panel
+
+
+def memory():
+    return FiniteActionMemory(SimpleNamespace(
+        ca3_action_memory="per_action", ca3_action_memory_rank=2,
+        ca3_action_memory_tag_dim=4, Hippo_n_feature=2, Hippo_R=2,
+        Hippo_L=3, dmlab_reduced_action_set=True,
+    ))
+
+
+def test_recursive_windows_reject_episode_and_invalid_gaps():
+    valid = np.array([1, 1, 1, 1, 0, 1, 1, 1], dtype=bool)
+    done = np.array([0, 0, 1, 0, 0, 0, 0, 1], dtype=bool)
+    episode = np.array([0, 0, 0, 1, 1, 1, 1, 1])
+    assert valid_starts(valid, done, episode, 2, [0, 1]).tolist() == [0, 5]
+    assert valid_starts(valid, done, episode, 3, [0, 1]).tolist() == []
+
+
+def test_sparse_metrics_do_not_hide_active_error():
+    target = np.zeros((4, 2)); target[0, 0] = 2
+    values = sensory_metrics(np.zeros_like(target), target)
+    assert values["mse"] == 0.5
+    assert values["active_mse"] == 4
+    assert values["active_event_mse"] == 2
+    assert values["zero_mse"] == 0
+    assert values["active_coordinates"] == values["active_events"] == 1
+    assert sensory_metrics(np.empty((0, 2)), np.empty((0, 2)))["mse"] is None
+
+
+def test_checkpoint_digest_streams_multiple_blocks_on_python_310(tmp_path):
+    content = b"finite-memory" * 100000
+    path = tmp_path / "panel.npz"
+    path.write_bytes(content)
+    assert file_sha256(path) == hashlib.sha256(content).hexdigest()
+
+
+def test_state_only_baseline_fits_training_intercept_without_test_targets():
+    fit = fit_state_only(torch.zeros(4, 3), torch.full((4, 2), 7.0))
+    assert torch.equal(fit(torch.randn(6, 3)), torch.full((6, 2), 7.0))
+
+
+def test_evaluator_uses_complete_episode_split_and_train_frequency():
+    torch.manual_seed(4)
+    mem = memory(); predictor = ActionMemoryPrediction(mem, bypass_size=1, hidden_size=0)
+    dg = torch.zeros(12, 2); dg[:6, 0] = 2; dg[6:, 1] = 3
+    bypass = torch.zeros(12, 1)
+    actions = torch.arange(12) % 5
+    done = np.zeros(12, dtype=bool); done[[5, 11]] = True
+    episode = np.repeat([0, 1], 6)
+    report = evaluate_stream(mem, predictor, dg, bypass, actions, np.ones(12, bool), done,
+                             episode, [0], [1], horizons=[1, 3], batch_size=2)
+    assert report["train_pairs"] == 5
+    assert report["training_action_support"] == [1, 1, 1, 1, 1]
+    frequency = next(row for row in report["metrics"] if row.get("model") == "training_frequency"
+                     and row["horizon"] == 1 and row["stratum"] == "all")
+    assert frequency["mse"] == 6.5  # [2,0] versus [0,3], never test-mean fitted.
+    counts = [row["rows"] for row in report["metrics"]
+              if row.get("model") == "trained_model" and row["stratum"] == "all"]
+    assert counts == [5, 3]
+    assert "wall_contact" in report["missing_certified_strata"]
+    with pytest.raises(ValueError, match="disjoint"):
+        evaluate_stream(mem, predictor, dg, bypass, actions, np.ones(12, bool), done,
+                        episode, [0], [0])
+
+
+def test_observation_panel_uses_declared_workspace_and_rejects_symlink_escape(tmp_path, monkeypatch):
+    from sf_working_directories.IntrMotiv.evaluation import submit_place_field_sweep
+    workspace = tmp_path / "active"; workspace.mkdir()
+    outside = tmp_path / "outside"; outside.mkdir()
+    monkeypatch.setattr(submit_place_field_sweep, "WORKSPACE_ROOT", workspace)
+    save_panel(workspace / "panel.npz", {"actions": [np.array([1])]})
+    assert (workspace / "panel.npz").is_file()
+    with pytest.raises(FileExistsError):
+        save_panel(workspace / "panel.npz", {"actions": [np.array([1])]})
+    (workspace / "escape").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="must be under"):
+        save_panel(workspace / "escape" / "panel.npz", {"actions": [np.array([1])]})

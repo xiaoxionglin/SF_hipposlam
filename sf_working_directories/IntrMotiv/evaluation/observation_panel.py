@@ -26,9 +26,9 @@ def previous_actions_after_step(actions, dones, n_actions):
 
 
 def save_panel(path, records):
-    path = Path(path).resolve()
-    if not str(path).startswith("/work/classic/fr_xl1014-train/"):
-        raise ValueError("Observation panels must live in the allocated workspace")
+    from .submit_place_field_sweep import workspace_path
+
+    path = workspace_path(path, "Observation panel")
     if path.exists():
         raise FileExistsError(path)
     path.parent.mkdir(parents=True, exist_ok=True)

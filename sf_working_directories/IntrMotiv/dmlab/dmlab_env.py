@@ -204,6 +204,7 @@ def make_dmlab_env_impl(
         action_path_integration=(
             getattr(cfg, "hrl_action_path_integration", False)
             or getattr(cfg, "dg_context_history", "ca3") == "ca3_action"
+            or getattr(cfg, "ca3_action_memory", "off") != "off"
         ),
     )
 

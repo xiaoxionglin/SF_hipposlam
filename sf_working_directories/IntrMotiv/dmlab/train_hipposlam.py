@@ -228,6 +228,26 @@ def maybe_overwrite_rnn_size(cfg):
         return
 
     readout_mode = getattr(cfg, "ca3_state_readout_mode", "off")
+    action_memory = getattr(cfg, "ca3_action_memory", "off")
+    if action_memory != "off":
+        required = {
+            "core_name": "BypassSS", "controller_learning": "ppo", "dg_context_feedback": "none",
+            "dg_goal_input": "none", "intrinsic_goal_mode": "none", "dg_ca3_reentry_inhibition": "none",
+            "ca3_state_readout_mode": "off", "ppo_dg_gradient": "stop",
+        }
+        for name, expected in required.items():
+            if getattr(cfg, name, expected) != expected:
+                raise ValueError(f"ca3_action_memory requires {name}={expected} for its canonical replay layout")
+        if getattr(cfg, "dg_orthogonal_recruitment", False):
+            raise ValueError("Action tags require fixed landmark identities during qualification")
+        if int(cfg.recurrence) < 2:
+            raise ValueError("Action sensory prediction requires recurrence >= 2")
+        if not 1 <= int(cfg.ca3_action_memory_rank) <= int(cfg.ca3_action_memory_tag_dim):
+            raise ValueError("Action transport requires 1 <= rank <= tag_dim")
+        if int(cfg.ca3_action_memory_hidden_size) < 0:
+            raise ValueError("Prediction hidden size must be nonnegative, with zero selecting an affine head")
+        if float(cfg.ca3_action_memory_loss_coeff) < 0 or float(cfg.ca3_action_memory_bypass_coeff) < 0:
+            raise ValueError("Action-memory objective coefficients must be nonnegative")
     goal_mode = getattr(cfg, "ca3_worker_goal_mode", "target_id")
     anchor_mode = getattr(cfg, "ca3_graph_anchor_mode", "off")
     if readout_mode != "off":
@@ -455,6 +475,10 @@ def maybe_overwrite_rnn_size(cfg):
         L = getattr(cfg, "Hippo_L", 48)
         hippo_n_feature = getattr(cfg, "Hippo_n_feature", 64)
         rnn_size = hippo_n_feature * (R + L - 1) + 13
+        if action_memory != "off":
+            from .ca3_action_memory import action_memory_size
+
+            rnn_size += action_memory_size(cfg)
         if intrinsic_goal:
             from .ca3_memory import GOAL_STATE_SIZE
 

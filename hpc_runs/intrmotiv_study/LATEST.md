@@ -1,34 +1,77 @@
 # Latest Standardized Workflow
 
-- Shared SF_hipposlam implementation: `1.15.0` (opt-in discovery and saved-map analysis)
+- Implementation: `1.15.3` (audit explicit writable cache/log paths and reject parent traversal)
 - Study schema: `intrmotiv/study/v1`
 - Canonical package: `hpc_runs/intrmotiv_study/`
 - NEMO2 verified 1.14.0 source: `/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_merge_20260926/global_defaults_v114/hpc_runs/intrmotiv_study/`
-- Historical NEMO2 checkout record: `/home/fr/fr_xl1014/SF_git_XXL/SF_hipposlam/` (workflow 1.10.1 at the recorded check; not reverified for this integration)
+- NEMO2 verified 1.14.1 source: `/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_odor_ca3_v2_20261007/hpc_runs/intrmotiv_study/`
+- NEMO2 verified 1.15.0 source: `/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_cue_expanded_20261104/hpc_runs/intrmotiv_study/` (runtime `be7fcbab`; 147 training/workflow tests and four launcher tests pass locally and on NEMO2)
+- NEMO2 verified 1.15.2 audit source: `/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_cue_audit_v1152_20261104/hpc_runs/intrmotiv_study/` (runtime `d5fe0218`; 113 focused tests plus six negative subtests pass locally and on NEMO2; the training release above remains unchanged)
+- NEMO2 active checkout: `/home/fr/fr_xl1014/SF_git_XXL/SF_hipposlam/` (still workflow 1.10.1 while jobs use it)
 - Canonical guide: `04_implementation/standardized_study_workflow.md`
 - Reference study: `hpc_runs/studies/graph_stabilized_recruitment.study.json`
 
-## 1.15.0 optional shared workflow controls
+## 1.15.3 writable path audit
 
-This SF_hipposlam integration selects changes from IntrMotiv commit `5bc2f5b`,
-whose vault package is version 1.14.1. It does not replace the entire package
-or incorporate ongoing cue-transfer work. Remote deployment is unverified.
+Submission audit now checks explicit DMLab cache, W&B, and online spatial
+workspace paths as well as training and Slurm paths. Study output paths and
+audited write paths reject parent traversal (`..`). Source checkpoint paths
+remain read-only inputs and may point to historical allocations. These are
+lexical checks: the release preflight must still resolve remote symlinks and
+inspect generated job environment/cache/temp paths. This release has not yet
+been qualified on NEMO2; synchronize and run focused tests before use.
 
-- `collect-online` and `render-telemetry` accept
-  `--run-discovery-mode=training` to exclude generated `analysis/` directories
-  that reuse a run name. `legacy` remains the default and restores prior
-  behavior; genuine duplicate run directories still fail in both modes.
-  The selected training mode is recorded in output provenance, without
-  editing StudySpecs or their fingerprints.
-- The NumPy-only `field_concentration` API is opt-in. It adds no metrics to
-  existing collectors and leaves NPZ schemas unchanged.
-- `render_graph_outcomes` supports optional evidence labels, canvas scale,
-  and PNG/PDF/SVG selection. `render-graph` exposes these controls for explicit
-  matrix keys in a saved NPZ. Existing default PNG/PDF save calls are retained.
+The release also reconciles runtime-only graph-export and explicit discovery
+options into canonical source. `render-graph` retains explicit matrix keys,
+evidence labels, SVG export and input validation. `--run-discovery-mode=legacy`
+remains available; the canonical default is `training`, which excludes
+generated `analysis/` folders while rejecting genuine duplicate run payloads.
+Study fingerprints remain unchanged by these analysis options. The combined
+local workflow, matrix and reuse-options suite passes 51 tests plus 14 subtests.
 
-See the [package guide](README.md#optional-discovery-and-analysis-controls)
-for usage and rollback. Earlier deployment and qualification entries below are
-historical records, not verification of the current shared version.
+## 1.15.2 checkpoint restoration semantics
+
+Learner initialization restores optimizer state, then reapplies saved `curr_lr`
+with each parameter group's scale. A last minibatch's valid-sample LR reduction
+can therefore make the raw optimizer dictionaries differ after a correct
+restart. The certificate reports raw `exact_restore`/`optimizer_exact`
+truthfully and separately verifies the complete expected learner-init
+transition. Model/buffers, Adam moments, optimizer steps, parameter groups and
+counters remain exact; unexpected differences fail. Existing raw-exact
+certificates remain valid with their original checkpoint and job provenance.
+
+## 1.15.1 BN-only projection constraint qualification
+
+The existing learner re-normalizes DG projection rows after each optimizer step,
+including zero-gradient steps. BN-only audits now distinguish float32 roundoff
+from learning: source and final rows must already be unit length; elementwise
+and row-direction changes must remain within four float32 machine epsilons.
+The initial optimizer must be fresh, DG Adam moments exactly zero, and weight
+decay zero. All other non-BN projection tensors remain exact. Frozen DG controls
+still require bitwise equality. Existing StudySpecs, training code, and hashes
+are unchanged; failed strict audits remain part of the qualification record.
+
+## 1.15.0 explicit transfer-plasticity qualification
+
+`transfer_audit` retains the strict frozen-source check and now derives DG
+ownership from explicit freeze, calibration, PPO-gradient, and encoder-gradient
+settings. It checks weights separately from BatchNorm moments, once-only random
+calibration, fresh scratch modules, exact frozen workers, and observed zero or
+nonzero gradient paths. The main intrinsic DG loss requires
+`encoder_grad_coeff=0` for a PPO-only or normalization-only control;
+`extra_encoder_losses=False` alone does not disable it. The expanded cue-transfer
+study is the reference. Original StudySpecs and hashes remain unchanged.
+
+## 1.14.1 run discovery with online-spatial artifacts
+
+The launcher stores `RUN_/00_RUN` beside `RUN_/analysis/online_spatial/unbatched/RUN`.
+The second `RUN` is an artifact folder; exact discovery now skips directories
+below `analysis/`, while still rejecting two actual run payloads. This fixes
+`render-telemetry` after online snapshots begin without changing StudySpec
+fingerprints or training commands. The corrected 40-run odor/CA3 study exposed
+the case at its 5M/10M/25M seed-99 milestones. All 38 canonical tests passed
+locally and in the synchronized NEMO2 source; the study's declared 1.14.0
+version and SHA-256 remain unchanged.
 
 ## 1.14.0 planned milestones and telemetry consistency
 
@@ -52,7 +95,9 @@ geometry: 19-by-19 for the corridor and 9-by-9 for the landmark map. NEMO2
 preflight job `8218673` completed with exit code zero and wrote a 9-by-9 NPZ
 with bounds `[100, 1000, 100, 1000]`, matched geometry and pre-threshold
 arrays, and a valid summary. The 12-row 10k-decision plan passed print-only
-validation but was not submitted.
+validation; its 75M production sweep later completed all twelve field and
+matched-episode jobs on 6 October 2026. See the
+[easy-landmark production report](../../06_experiments/environments_transfer/easy_landmark_maze_production_analysis_20261006.md).
 
 ## 1.13.0 depth-default compatibility
 
@@ -78,7 +123,7 @@ wall removal. Its 9-by-9 interior has 74 accessible cells, with 10 decals and
 10 colored wall faces plus a same-sites neutral control. Its three StudySpecs,
 exact fingerprints, local native evidence, and
 remaining NEMO2 gates are recorded in
-`06_experiments/easy_landmark_maze_implementation_20260923.md`. Version 1.12.0
+`06_experiments/environments_transfer/easy_landmark_maze_implementation_20260923.md`. Version 1.12.0
 is synchronized to an isolated NEMO2 worktree. The 53-test canonical suite,
 six-test native DMLab suite, and workspace-resident submission audit pass. A
 dedicated 4.6 TB workspace at `/work/classic/fr_xl1014-easy-landmark-maze`
@@ -120,7 +165,7 @@ traversability-aware field components, isolated DMLab runfiles, and wall overlay
 Existing study/NPZ schemas remain v1; geometry fields are optional additions.
 The 27-run screen and nine-run qualification are `corridor_geometry.study.json`
 and `corridor_geometry_preflight.study.json`. Deployment and qualification
-status: `06_experiments/corridor_geometry_20260919.md`. Do not infer production
+status: `06_experiments/environments_transfer/corridor_geometry_20260919.md`. Do not infer production
 qualification from a rendered plan or a successful unit test.
 
 ## 1.9.0 standardized atlas figures — verified CPU2048 regeneration
@@ -217,7 +262,7 @@ goal-conditioned policies. Local and synchronized NEMO2 focused suites:
 27 tests passed. The updated IntrMotiv runtime passed 257 tests. Ten CA3-memory
 training preflight jobs completed with exit 0 and passed the 2M-frame scientific
 runtime audit. Exact deployment and production records are in
-`06_experiments/ca3_memory_novelty_goal_implementation.md`.
+`06_experiments/ca3_goals/ca3_memory_novelty_goal_implementation.md`.
 
 The previous vault source and NEMO2 runtime copy were synchronized at `1.4.1`. Version
 1.4 extends the compact online-spatial snapshot contract with cached place-field

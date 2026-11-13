@@ -397,6 +397,12 @@ def add_hipposlam_env_args(parser: argparse.ArgumentParser) -> None:
     # without changing policy inputs; ``worker`` replaces only the worker-facing
     # CA3 view while the canonical recurrent output remains untouched.
     p.add_argument("--ca3_state_readout_mode", default="off", choices=("off", "shadow", "worker"))
+    p.add_argument("--ca3_action_memory", default="off", choices=("off", "scalar", "parallel", "per_action", "shared"))
+    p.add_argument("--ca3_action_memory_tag_dim", default=4, type=int)
+    p.add_argument("--ca3_action_memory_rank", default=2, type=int)
+    p.add_argument("--ca3_action_memory_hidden_size", default=64, type=int)
+    p.add_argument("--ca3_action_memory_loss_coeff", default=1.0, type=float)
+    p.add_argument("--ca3_action_memory_bypass_coeff", default=1.0, type=float)
     p.add_argument("--ca3_state_readout_dim", default=16, type=int)
     p.add_argument("--ca3_state_readout_horizon", default=16, type=int)
     p.add_argument("--ca3_state_readout_hidden_size", default=128, type=int)

@@ -60,7 +60,7 @@ def collect_online_records(
     history_output_dir: Path | None = None,
     loader_backend: str | None = None,
     *,
-    run_discovery_mode: str = "legacy",
+    run_discovery_mode: str = "training",
 ) -> list[dict[str, Any]]:
     """Collect standardized per-run rows from TensorBoard event directories."""
 

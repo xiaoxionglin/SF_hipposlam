@@ -82,15 +82,14 @@ class DiscoveryModeTests(unittest.TestCase):
         args = build_parser().parse_args(tokens)
         args.func(args)
 
-    def test_legacy_is_default_and_training_still_rejects_real_duplicates(self):
+    def test_training_is_default_and_both_modes_reject_real_duplicates(self):
         expected = {self.run.name: self.actual}
         self.assertEqual(discover_run_directories(self.study, self.batch), expected)
         self.assertEqual(discover_run_directories(self.study, self.batch, run_discovery_mode="training"), expected)
         self.add_artifact()
         with self.assertRaises(SpecError):
             discover_run_directories(self.study, self.batch, run_discovery_mode="legacy")
-        with self.assertRaises(SpecError):
-            discover_run_directories(self.study, self.batch)
+        self.assertEqual(discover_run_directories(self.study, self.batch), expected)
         self.assertEqual(discover_run_directories(self.study, self.batch, run_discovery_mode="training"), expected)
         duplicate = self.batch / "copy" / self.run.name
         duplicate.mkdir(parents=True)
@@ -111,12 +110,16 @@ class DiscoveryModeTests(unittest.TestCase):
             legacy = self.root / (command + "-legacy")
             self.cli(command, default)
             self.cli(command, legacy, "legacy")
-            for name in names:
+            for name in names[:-1]:
                 self.assertEqual((default / name).read_bytes(), (legacy / name).read_bytes())
+            actual = json.loads((default / names[-1]).read_text())
+            metadata = actual["collection"] if command == "collect-online" else actual
+            self.assertEqual(metadata.pop("run_discovery_mode"), "training")
+            self.assertEqual(actual, json.loads((legacy / names[-1]).read_text()))
         self.add_artifact()
         for command, names in commands.items():
             with self.assertRaises(SpecError):
-                self.cli(command, self.root / (command + "-blocked"))
+                self.cli(command, self.root / (command + "-blocked"), "legacy")
             output = self.root / (command + "-training")
             self.cli(command, output, "training")
             baseline = self.root / (command + "-default")
@@ -125,7 +128,10 @@ class DiscoveryModeTests(unittest.TestCase):
             manifest = json.loads((output / names[-1]).read_text())
             metadata = manifest["collection"] if command == "collect-online" else manifest
             self.assertEqual(metadata.pop("run_discovery_mode"), "training")
-            self.assertEqual(manifest, json.loads((baseline / names[-1]).read_text()))
+            baseline_manifest = json.loads((baseline / names[-1]).read_text())
+            baseline_metadata = baseline_manifest["collection"] if command == "collect-online" else baseline_manifest
+            baseline_metadata.pop("run_discovery_mode")
+            self.assertEqual(manifest, baseline_manifest)
         self.assertEqual(load_study(self.spec).fingerprint, fingerprint)
 
 

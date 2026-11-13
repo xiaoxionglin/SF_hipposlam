@@ -2232,6 +2232,10 @@ def make_hipposlam_core(cfg: Config, core_input_size: int) -> ModelCore:
         elif cfg.core_name == "BypassFixedRNN":
             core = FixedRNNWithBypassCore(cfg, core_input_size)
         elif cfg.core_name == "BypassSS":
+            if getattr(cfg, "ca3_action_memory", "off") != "off":
+                from .ca3_action_core import ActionMemoryCore
+
+                return ActionMemoryCore(cfg, core_input_size)
             memory = (
                 getattr(cfg, "intrinsic_goal_mode", "none") != "none"
                 or getattr(cfg, "dg_ca3_reentry_inhibition", "none") != "none"

@@ -156,7 +156,7 @@ def command_audit_submission(args: argparse.Namespace) -> None:
 
 def command_collect_online(args: argparse.Namespace) -> None:
     study = load_study(args.study)
-    run_discovery_mode = getattr(args, "run_discovery_mode", "legacy")
+    run_discovery_mode = getattr(args, "run_discovery_mode", "training")
     fixed_window = None
     if args.window_low is not None or args.window_high is not None:
         if args.window_low is None or args.window_high is None:
@@ -277,7 +277,7 @@ def command_collect_spatial(args: argparse.Namespace) -> None:
 
 def command_render_telemetry(args: argparse.Namespace) -> None:
     study = load_study(args.study)
-    run_discovery_mode = getattr(args, "run_discovery_mode", "legacy")
+    run_discovery_mode = getattr(args, "run_discovery_mode", "training")
     inventory = discover_nemo_checkpoints(study, args.batch_root, run_discovery_mode=run_discovery_mode)
     all_rows, trajectory = build_place_field_manifests(study, inventory)
     rows = select_standard_place_field_rows(study, all_rows)
@@ -357,7 +357,7 @@ def build_parser() -> argparse.ArgumentParser:
     collect.add_argument(
         "--run-discovery-mode",
         choices=("legacy", "training"),
-        default="legacy",
+        default="training",
         help="training excludes analysis/ artifact directories; legacy preserves historical discovery",
     )
     collect.add_argument(
@@ -411,7 +411,7 @@ def build_parser() -> argparse.ArgumentParser:
     telemetry.add_argument(
         "--run-discovery-mode",
         choices=("legacy", "training"),
-        default="legacy",
+        default="training",
         help="training excludes analysis/ artifact directories; legacy preserves historical discovery",
     )
     telemetry.set_defaults(func=command_render_telemetry)

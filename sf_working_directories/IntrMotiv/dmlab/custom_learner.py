@@ -3681,6 +3681,18 @@ class DistanceLearnerReward(BaseDistanceRecorder):
             additional_stats["dg_ca3_conflict_activity"] = dg_regularizer_stats[4]
             additional_stats["dg_path_scatter_conflict_fraction"] = dg_regularizer_stats[5]
 
+        if getattr(getattr(self.actor_critic, "core", None), "action_memory_prediction", None) is not None:
+            from .ca3_action_memory import action_memory_prediction_loss
+
+            prediction_loss, prediction_stats = action_memory_prediction_loss(
+                self.actor_critic.core, outputs.core_outputs, outputs.head_outputs, mb.rnn_states,
+                mb.actions, valids, mb.dones, recurrence,
+            )
+            encoder_loss = encoder_loss + float(self.cfg.ca3_action_memory_loss_coeff) * prediction_loss
+            additional_stats["encoder_loss"] = encoder_loss
+            additional_stats["ca3_action_memory_loss"] = prediction_loss.detach()
+            for name, value in prediction_stats.items():
+                additional_stats[f"ca3_action_memory_{name}"] = value
         return encoder_loss
 
     def _forward_fresh_dg(self, mb, recurrence, valids, iterative_phase, additional_stats):
@@ -5180,6 +5192,9 @@ class DistanceLearnerReward(BaseDistanceRecorder):
         stats.ca3_predictor_hit_accuracy = var.additional_stats["ca3_predictor_hit_accuracy"].detach().float()
         stats.ca3_predictor_time_mae = var.additional_stats["ca3_predictor_time_mae"].detach().float()
         stats.ca3_predictor_positive_fraction = var.additional_stats["ca3_predictor_positive_fraction"].detach().float()
+        for key, value in var.additional_stats.items():
+            if key.startswith("ca3_action_memory_"):
+                stats[key] = value.detach().float() if torch.is_tensor(value) else float(value)
         for name in (
             "enabled",
             "total_loss",

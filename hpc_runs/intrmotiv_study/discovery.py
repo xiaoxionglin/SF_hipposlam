@@ -8,11 +8,12 @@ from .spec import SpecError, StudySpec
 
 
 def discover_run_directories(
-    study: StudySpec, batch_root: Path, *, run_discovery_mode: str = "legacy"
+    study: StudySpec, batch_root: Path, *, run_discovery_mode: str = "training"
 ) -> dict[str, Path]:
     """Resolve exact run names, optionally excluding generated analysis trees.
 
-    Legacy mode preserves historical discovery, including ambiguity errors
+    Training mode is the canonical default. Legacy mode preserves historical
+    discovery, including ambiguity errors
     caused by artifact directories named after a run. Training mode excludes
     paths below analysis/ while retaining all other duplicate checks.
     """

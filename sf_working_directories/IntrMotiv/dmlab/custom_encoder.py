@@ -1003,6 +1003,9 @@ class HipposlamEncoder(Encoder):
         # The new task cue is transported only to the manager. Keeping it out
         # of DG and worker inputs preserves exact source tensor dimensions.
         self.encoder_out_size += self.reward_instruction_count
+        self.action_memory_enabled = getattr(cfg, "ca3_action_memory", "off") != "off"
+        if self.action_memory_enabled:
+            self.encoder_out_size += 1
         self.cpu_device = torch.device("cpu")
 
         # log.info("=================================== memory=========================")
@@ -1153,6 +1156,8 @@ class HipposlamEncoder(Encoder):
             tmp_out = torch.cat((tmp_out, cue), dim=1)
         if goal_preactivation is not None:
             tmp_out = torch.cat((tmp_out, goal_preactivation.detach()), dim=1)
+        if self.action_memory_enabled:
+            tmp_out = torch.cat((tmp_out, obs_dict["prev_action"].reshape(-1, 1).to(tmp_out)), dim=1)
         return tmp_out
 
     def get_out_size(self) -> int:

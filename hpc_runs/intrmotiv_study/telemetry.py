@@ -234,7 +234,7 @@ def build_intervention_manifest(
 
 
 def discover_nemo_checkpoints(
-    study: StudySpec, batch_root: Path, *, run_discovery_mode: str = "legacy"
+    study: StudySpec, batch_root: Path, *, run_discovery_mode: str = "training"
 ) -> list[CheckpointRecord]:
     """Use the authoritative NEMO2 checkpoint selector for every expected run."""
 
