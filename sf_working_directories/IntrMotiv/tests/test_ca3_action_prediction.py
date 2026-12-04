@@ -11,8 +11,19 @@ from sf_working_directories.IntrMotiv.dmlab.ca3_action_memory import (
     ActionMemoryPrediction, FiniteActionMemory,
 )
 from sf_working_directories.IntrMotiv.evaluation.ca3_action_prediction import (
-    evaluate_stream, file_sha256, fit_state_only, sensory_metrics, valid_starts,
+    calibrated_target_regions, evaluate_stream, file_sha256, fit_state_only, sensory_metrics, valid_starts,
 )
+
+
+def test_physical_calibration_uses_rate_not_occupancy_and_preserves_silence():
+    xy = np.array([[10., 10.]] * 10 + [[110., 10.]] * 20 + [[210., 10.]])
+    dg = np.zeros((31, 3)); dg[:10, 0] = 2; dg[10:30, 0] = 1.5; dg[-1, 0] = 100
+    dg[:, 1] = dg[:, 0]  # coincident units must not be forced into distinct peaks
+    report = calibrated_target_regions(dg, xy)
+    assert report["regions"] == {"0": [0., 100., 0., 100.], "1": [0., 100., 0., 100.]}
+    assert report["units"][2]["status"] == "no_active_supported_cell"
+    assert report["supported_cells"] == 2
+    assert report["units"][0]["peak_visits"] == 10
 from sf_working_directories.IntrMotiv.evaluation.observation_panel import save_panel
 
 

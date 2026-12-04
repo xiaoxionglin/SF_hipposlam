@@ -84,6 +84,40 @@ def fit_state_only(source, target, ridge=1e-3):
     return predict
 
 
+def calibrated_target_regions(dg, positions, *, cell_size=100.0, minimum_visits=10):
+    """Independent occupancy-normalized peak cells, with silence/support exposed.
+
+    A peak cell is a bounded physical evaluation destination, not a claim that
+    a DG unit is a single place field. Shared peaks and missing units are kept.
+    Only explicitly selected calibration observations may be passed here.
+    """
+    dg, positions = np.asarray(dg), np.asarray(positions)
+    if dg.ndim != 2 or positions.ndim != 2 or positions.shape != (len(dg), 2):
+        raise ValueError("Calibration requires aligned DG and xy position rows")
+    if cell_size <= 0 or minimum_visits < 1 or not np.isfinite(dg).all() or not np.isfinite(positions).all() or (dg < 0).any():
+        raise ValueError("Calibration values and sampling bounds must be finite and valid")
+    cells, indices, counts = np.unique(np.floor(positions / cell_size).astype(np.int64), axis=0,
+                                       return_inverse=True, return_counts=True)
+    sums = np.zeros((len(cells), dg.shape[1]))
+    np.add.at(sums, indices, dg)
+    eligible = counts >= minimum_visits
+    regions, units = {}, []
+    for unit in range(dg.shape[1]):
+        rates = np.divide(sums[:, unit], counts, out=np.zeros(len(cells)), where=eligible)
+        if not len(rates) or rates.max() <= 0:
+            units.append({"unit": unit, "status": "no_active_supported_cell"})
+            continue
+        peak = int(rates.argmax())
+        x, y = cells[peak] * cell_size
+        regions[str(unit)] = [float(x), float(x + cell_size), float(y), float(y + cell_size)]
+        units.append({"unit": unit, "status": "available", "peak_rate": float(rates[peak]),
+                      "peak_visits": int(counts[peak]), "active_cells": int((rates > 0).sum())})
+    return {"protocol": "calibration-occupancy-normalized-peak-cell-v1", "regions": regions,
+            "units": units, "calibration_observations": len(dg), "cell_size": cell_size,
+            "minimum_visits": minimum_visits, "supported_cells": int(eligible.sum()),
+            "scope": "physical destinations from independent calibration; overlapping and missing peaks retained"}
+
+
 @torch.no_grad()
 def evaluate_stream(memory, predictor, dg, bypass, actions, valid, done, episode,
                     train_episodes, test_episodes, horizons=(1, 2, 4, 8, 16, 32, 64),
@@ -203,6 +237,8 @@ def main():
     parser.add_argument("--test-episodes", type=int, nargs="+", required=True)
     parser.add_argument("--horizons", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 64])
     parser.add_argument("--source-stride", type=int, default=1)
+    parser.add_argument("--calibrate-target-regions", type=Path,
+                        help="Write physical peak-cell targets from training episodes only")
     args = parser.parse_args()
     if not os.environ.get("SLURM_JOB_ID"):
         raise RuntimeError("Model/environment loading must run in a Slurm compute job")
@@ -237,10 +273,17 @@ def main():
             memory = FiniteActionMemory(memory_cfg).to(device)
         predictor = getattr(core, "action_memory_prediction", None)
         reports = []
+        calibration_dg, calibration_xy = [], []
         for stream in range(encoded.shape[1]):
             done = np.asarray(data["dones"][:, stream], dtype=bool)
             episode = np.r_[0, np.cumsum(done[:-1])]
             head = encoded[:, stream]
+            if args.calibrate_target_regions is not None:
+                if "obs_pos" not in data:
+                    raise ValueError("Independent physical calibration requires recorded evaluation pose")
+                selected = np.isin(episode, args.train_episodes)
+                calibration_dg.append(head[selected, :memory.n_dg].cpu().numpy())
+                calibration_xy.append(data["obs_pos"][selected, stream, :2])
             strata = {key.removeprefix("stratum_"): value[:, stream]
                       for key, value in data.items() if key.startswith("stratum_")}
             reports.append(evaluate_stream(
@@ -261,6 +304,15 @@ def main():
                   "encoded_sensory_sha256": hashlib.sha256(encoded[:, :, :memory.n_dg + core.bypass_size].cpu().numpy().tobytes()).hexdigest()}
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+        if args.calibrate_target_regions is not None:
+            destination = workspace_path(args.calibrate_target_regions, "Calibrated target regions")
+            regions = calibrated_target_regions(np.concatenate(calibration_dg), np.concatenate(calibration_xy))
+            regions.update(calibration_panel_sha256=result["panel_sha256"],
+                           calibration_panel=str(args.panel), calibration_episodes=args.train_episodes,
+                           source_checkpoint_sha256=result["checkpoint_sha256"], **study.provenance())
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with destination.open("x") as handle:
+                handle.write(json.dumps(regions, indent=2, allow_nan=False) + "\n")
     finally:
         env.close()
 
