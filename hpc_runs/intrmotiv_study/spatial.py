@@ -508,16 +508,16 @@ def _figure_runtime():
     return plt
 
 
-def _save_figure(fig, stem: Path, plt, formats: Sequence[str] = ("png", "pdf")) -> list[Path]:
+def _save_figure(fig, stem: Path, plt, formats: Sequence[str] = ("png", "pdf"), *, png_dpi: float = 100) -> list[Path]:
     stem.parent.mkdir(parents=True, exist_ok=True)
     outputs = [stem.with_suffix("." + format_name) for format_name in formats]
     if tuple(formats) == ("png", "pdf"):
         # Preserve the original save calls, including PDF's configured DPI.
-        fig.savefig(outputs[0], dpi=100, bbox_inches="tight", facecolor="white")
+        fig.savefig(outputs[0], dpi=png_dpi, bbox_inches="tight", facecolor="white")
         fig.savefig(outputs[1], bbox_inches="tight", facecolor="white")
     else:
         for destination in outputs:
-            options = {"dpi": 100} if destination.suffix == ".png" else {}
+            options = {"dpi": png_dpi} if destination.suffix == ".png" else {}
             fig.savefig(destination, bbox_inches="tight", facecolor="white", **options)
     plt.close(fig)
     return outputs
@@ -765,6 +765,7 @@ def render_graph_outcomes(
     ratio_label: str = "Prospective hits / attempts",
     figure_scale: float = 1.0,
     formats: Sequence[str] = ("png", "pdf"),
+    png_dpi: float = 100,
 ) -> list[Path]:
     """All attempted directed edges; optional labels and exports, fixed 0–1 scale.
 
@@ -773,6 +774,8 @@ def render_graph_outcomes(
     """
     if not math.isfinite(figure_scale) or figure_scale <= 0:
         raise ValueError("figure_scale must be finite and positive")
+    if not math.isfinite(png_dpi) or png_dpi <= 0:
+        raise ValueError("png_dpi must be finite and positive")
     if isinstance(formats, str) or not formats or any(name not in ("png", "pdf", "svg") for name in formats):
         raise ValueError("formats must be a nonempty sequence of png, pdf or svg")
     if len(set(formats)) != len(formats):
@@ -791,9 +794,16 @@ def render_graph_outcomes(
     fig, ax = plt.subplots(figsize=(10 * figure_scale, 10 * figure_scale), constrained_layout=True)
     image = ax.imshow(np.ma.masked_invalid(ratio), vmin=0, vmax=1, cmap=cmap, interpolation="nearest")
     ax.set(xlabel="Target DG unit", ylabel="Source DG unit", title=title)
+    ticks = np.unique(np.linspace(0, len(attempts)-1, min(6, len(attempts)), dtype=int))
+    ax.set_xticks(ticks)
+    ax.set_yticks(ticks)
     fig.colorbar(image, ax=ax, shrink=0.7, label=ratio_label)
     if tuple(formats) == ("png", "pdf"):
+        if png_dpi != 100:
+            return _save_figure(fig, output_stem, plt, png_dpi=png_dpi)
         return _save_figure(fig, output_stem, plt)
+    if png_dpi != 100:
+        return _save_figure(fig, output_stem, plt, formats=formats, png_dpi=png_dpi)
     return _save_figure(fig, output_stem, plt, formats=formats)
 
 

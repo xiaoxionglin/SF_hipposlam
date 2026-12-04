@@ -70,6 +70,20 @@ def save(fig, stem, plt):
     return files
 
 
+def overlay_archived_walls(ax, data, bounds):
+    """Use certified world-cell coordinates, without stretching to field bounds."""
+    if 'certified_geometry' not in data:
+        overlay_geometry_walls(ax,data,bounds)
+        return
+    from matplotlib.patches import Rectangle
+    geometry=data['certified_geometry']
+    grid=np.array([list(line) for line in geometry['entity_layer'].splitlines()])
+    cell=float(geometry['cell_size'])
+    for row,column in np.argwhere(grid=='*'):
+        ax.add_patch(Rectangle((column*cell,(len(grid)-1-row)*cell),cell,cell,
+                              facecolor='#202020',edgecolor='none',zorder=2))
+
+
 def render_fields(rows, artifacts, output):
     plt=_figure_runtime()
     plt.rcParams.update({'font.size':20,'axes.titlesize':20,'axes.labelsize':20,'xtick.labelsize':20,
@@ -92,10 +106,10 @@ def render_fields(rows, artifacts, output):
                 for ax,unit in zip(axes.flat,range(start,min(start+4,data[key].shape[2]))):
                     image=ax.imshow(np.ma.array(data[key][:,:,unit].T,mask=mask),origin='lower',extent=extent,
                         cmap=cmap,vmin=-limit if signed else 0,vmax=limit,interpolation='nearest')
-                    overlay_geometry_walls(ax,data,bounds)
+                    overlay_archived_walls(ax,data,bounds)
                     silent=not signed and not bool(data['active_fraction'][unit]>0)
                     ax.set(title=f'DG {unit}'+(' · silent' if silent else ''),xticks=[bounds.x_min,bounds.x_max],
-                           yticks=[bounds.y_min,bounds.y_max],aspect='equal')
+                           yticks=[bounds.y_min,bounds.y_max],aspect='equal',xlim=extent[:2],ylim=extent[2:])
                 for ax in axes.flat[min(4,data[key].shape[2]-start):]:ax.set_visible(False)
                 fig.colorbar(image,ax=list(axes.flat),orientation='horizontal',shrink=.8,
                     label='Mean pre-threshold logit' if signed else 'Mean DG activity')
@@ -104,19 +118,19 @@ def render_fields(rows, artifacts, output):
                 outputs.extend(save(fig,output/f'{label}_{key}_{start:02d}',plt))
         segments=frozen_segments(data['pose_frame'])
         fig,ax=plt.subplots(figsize=(7,7),layout='constrained')
-        ax.set_facecolor('#eeeeee');overlay_geometry_walls(ax,data,bounds)
+        ax.set_facecolor('#eeeeee');overlay_archived_walls(ax,data,bounds)
         for segment in segments:
             ax.plot(segment[:,0],segment[:,1],color='#0072B2',lw=.8,alpha=.5)
             ax.scatter(*segment[0],color='#009E73',marker='o',s=30,zorder=3)
             ax.scatter(*segment[-1],color='#D55E00',marker='x',s=35,zorder=3)
         ax.set(xlim=extent[:2],ylim=extent[2:],aspect='equal',xlabel='x (DMLab units)',ylabel='y (DMLab units)',
-            title=f'{label} · seed {row["seed"]}\n{len(segments)} separate episodes')
+            title=f'{label} · seed {row["seed"]}\n{len(segments)} episode segments')
         outputs.extend(save(fig,output/f'{label}_trajectory',plt))
         # Stored confidence is hit evidence, distinct from physical arrivals and
         # from the Beta-smoothed reliability used by the graph admission rule.
         outputs.extend(str(path) for path in render_graph_outcomes(data['control_attempts'],data['control_edge_confidence'],
             output/f'{label}_stored_graph',title=f'{label} · stored graph',
-            ratio_label='Stored hit evidence / attempts',figure_scale=.65,formats=('svg','pdf','png')))
+            ratio_label='Stored hit evidence / attempts',figure_scale=.65,formats=('svg','pdf','png'),png_dpi=150))
         plt.rcParams.update({'font.size':20,'axes.titlesize':20,'axes.labelsize':20,'xtick.labelsize':20,
                              'ytick.labelsize':20,'figure.titlesize':22,'svg.fonttype':'none'})
     return outputs,scales
@@ -140,8 +154,15 @@ def main():
         with np.load(path,allow_pickle=False) as archive:data={key:archive[key] for key in archive.files}
         if str(data['checkpoint'])!=row['checkpoint']:raise ValueError('Frozen artifact checkpoint differs from manifest')
         pose=path.with_name('pose.csv');data['pose_frame']=pd.read_csv(pose)
+        sidecar=args.input_dir/'sensory'/row['label_suffix']/'physical_strata.json'
+        certified=json.loads(sidecar.read_text())
+        if certified['geometry_pose_validation']!='all recorded centers occupy archived floor cells':
+            raise ValueError('Uncertified archived geometry')
+        from sf_working_directories.IntrMotiv.evaluation.physical_prediction_strata import wall_clearance
+        wall_clearance(data['pose_frame'][['x','y']].to_numpy(),certified['geometry'])
+        data['certified_geometry']=certified['geometry']
         artifacts.append(data);sources.append(dict(condition=row['condition'],artifact=str(path),sha256=digest(path),
-            pose=str(pose),pose_sha256=digest(pose),checkpoint=row['checkpoint']))
+            pose=str(pose),pose_sha256=digest(pose),geometry_sidecar=str(sidecar),geometry_sidecar_sha256=digest(sidecar),checkpoint=row['checkpoint']))
     if any(not np.array_equal(data['bounds'],artifacts[0]['bounds']) for data in artifacts):
         raise ValueError('Shared comparison requires identical world bounds')
     args.output_dir.mkdir(parents=True,exist_ok=False)
