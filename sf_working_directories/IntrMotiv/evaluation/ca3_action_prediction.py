@@ -29,6 +29,27 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
+def export_encoded_panel(path, head, actions, dones, metadata):
+    """Export only factual sensory features and timing, never privileged pose.
+
+    The encoder call and frozen-state checks belong to the existing native
+    evaluator. Offline fits consume this small, immutable, explicitly typed
+    artifact without rebuilding an environment or a second encoder pipeline.
+    """
+    head, actions, dones = np.asarray(head), np.asarray(actions), np.asarray(dones)
+    if head.ndim != 3 or actions.shape[:2] != head.shape[:2] or dones.shape != head.shape[:2]:
+        raise ValueError("Encoded panel requires aligned time and stream axes")
+    actions = actions.reshape(head.shape[:2])
+    if not np.isfinite(head).all() or actions.dtype.kind not in "iu" or dones.dtype != bool:
+        raise ValueError("Require finite sensory features, integer actions and boolean boundaries")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as handle:
+        np.savez_compressed(handle, head=head, actions=actions, dones=dones,
+                            metadata=np.asarray(json.dumps(metadata, sort_keys=True, allow_nan=False)))
+    return file_sha256(path)
+
+
 def valid_starts(valid, done, episode, horizon, selected_episodes):
     """Every observation and action in a forecast stays in one valid episode."""
     if horizon < 1 or len(valid) != len(done) or len(valid) != len(episode):
@@ -295,6 +316,8 @@ def main():
                         help="Write physical peak-cell targets from training episodes only")
     parser.add_argument("--strata", type=Path,
                         help="Panel-hash-bound evaluation-only physical-context masks")
+    parser.add_argument("--export-encoded-panel", type=Path,
+                        help="Write pose-free factual features for separately accounted offline fits")
     args = parser.parse_args()
     if not os.environ.get("SLURM_JOB_ID"):
         raise RuntimeError("Model/environment loading must run in a Slurm compute job")
@@ -385,6 +408,23 @@ def main():
         if any(not torch.equal(value, actor.state_dict()[key]) for key, value in frozen_state.items()):
             raise RuntimeError("Prediction evaluation changed the frozen model or graph")
         result["policy_and_graph_frozen"] = True
+        if args.export_encoded_panel:
+            destination = workspace_path(args.export_encoded_panel, "Encoded factual panel")
+            config_keys = ("Hippo_n_feature", "Hippo_R", "Hippo_L", "dmlab_reduced_action_set",
+                "dmlab_extended_action_set", "ca3_action_memory_tag_dim",
+                "ca3_state_readout_active_coeff", "ca3_state_readout_zero_coeff",
+                "ca3_action_memory_bypass_coeff", "learning_rate", "recurrence",
+                "adam_eps", "adam_beta1", "adam_beta2")
+            metadata = {key: result[key] for key in ("panel_sha256", "checkpoint_sha256",
+                "encoded_sensory_sha256", "pose_perturbation_leaves_policy_features_exact",
+                "policy_and_graph_frozen")}
+            metadata.update(schema="intrmotiv/encoded-sensory-panel/v1", bypass_size=core.bypass_size,
+                            config={key: getattr(cfg, key) for key in config_keys})
+            metadata["config"]["dmlab_navigation_action_set"] = getattr(cfg, "dmlab_navigation_action_set", False)
+            result["encoded_panel_sha256"] = export_encoded_panel(destination,
+                encoded[:, :, :memory.n_dg + core.bypass_size].cpu().numpy(),
+                data["actions"], np.asarray(data["dones"], dtype=bool), metadata)
+            result["encoded_panel"] = str(destination)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
         if args.calibrate_target_regions is not None:
