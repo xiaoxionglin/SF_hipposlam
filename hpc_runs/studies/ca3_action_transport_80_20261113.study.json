@@ -8,14 +8,17 @@
     "scientific_source_commit": "9b208571114e138355d01738e9ec6541a0ec9c3f",
     "production_cells": 80,
     "release_ready": false,
-    "source_checkpoint_verification": "pending_remote_hash_config_and_activity",
+    "source_checkpoint_verification": "remote_hash_and_preprocessing_verified_20261204_native_activity_pending",
     "source_dg_replication": "one fixed learned C15 seed99 DG shared across all ten training seeds",
     "worker_initialization": "fresh matched workers; not a pretrained-worker transfer claim",
     "arm8_rationale": "shared rank1 commuting order control; command PI changes passive-graph admission",
     "supervision": "one-step target DG plus changing bypass; identical active-zero weights across auxiliary arms",
     "runtime_parent_commit": "206ee833",
     "baseline_scope": "current scalar C15 architecture under common fixed-DG qualification regime",
-    "runtime_release_root": "/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_ca3_action_transport_20261113"
+    "runtime_release_root": "/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_ca3_action_transport_20261113",
+    "source_checkpoint_sha256": "f47335baed6ecc7deb322c2b371f44fdcfc3c6e3a4caf1501eeddd86cc5ea9f8",
+    "source_config_sha256": "920ce4e6093eeeaeca8684dd9bcb80b8a805cb4c15dff10e39b2917fc05c07f4",
+    "runtime_implementation_commit": "78478e17f3f7b1562471aaf7768ed864aee352c4"
   },
   "training": {
     "mode": "sample_factory",
