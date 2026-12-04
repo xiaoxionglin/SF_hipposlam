@@ -1,6 +1,6 @@
 # Latest Standardized Workflow
 
-- Implementation: `1.17.0` (declare metric applicability and qualify fixed-DG action-memory learning)
+- Implementation: `1.17.1` (declare metric applicability and qualify fixed-DG action-memory learning)
 - Study schema: `intrmotiv/study/v1`
 - Canonical package: `hpc_runs/intrmotiv_study/`
 - NEMO2 verified 1.14.0 source: `/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_merge_20260926/global_defaults_v114/hpc_runs/intrmotiv_study/`
@@ -10,6 +10,14 @@
 - NEMO2 active checkout: `/home/fr/fr_xl1014/SF_git_XXL/SF_hipposlam/` (still workflow 1.10.1 while jobs use it)
 - Canonical guide: `04_implementation/standardized_study_workflow.md`
 - Reference study: `hpc_runs/studies/graph_stabilized_recruitment.study.json`
+
+## 1.17.1 DG-only source interface audit
+
+The fixed-DG action-memory audit exempts only the source goal-decoder mode
+when transfer is DG-only and workers are fresh. It retains all sensory,
+action-set, temporal, source-hash and exact frozen-tensor checks. The general
+worker-transfer audit still requires the source goal interface. This corrects
+a qualification-audit mismatch; training and submitted StudySpecs are unchanged.
 
 ## 1.17.0 declared metric applicability
 

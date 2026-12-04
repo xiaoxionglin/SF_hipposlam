@@ -83,7 +83,7 @@ def audit(study, batch_root):
                 _require(str(config.get(name)) == declared[name], f"saved configuration differs for {name}")
             _require(config["transfer_freeze_dg"] and not config["transfer_calibrate_frozen_dg"], "DG is not frozen")
             _require(config["save_initial_checkpoint"], "initial checkpoint was not requested")
-            source, digest = _source(config, {**study.study_metadata, **run.metadata}, cache)
+            source, digest = _source(config, {**study.study_metadata, **run.metadata}, cache, require_goal_interface=False)
             first, last, frames = _selected_checkpoints(directory)
             initial, terminal = _checkpoint(first), _checkpoint(last)
             _require(initial["env_steps"] == initial["train_step"] == 0, "initial checkpoint is after learning")

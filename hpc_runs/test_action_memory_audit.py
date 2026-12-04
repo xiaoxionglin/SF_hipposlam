@@ -49,3 +49,27 @@ def test_release_rejects_incorrect_learning(defect):
         mode = "off"
     with pytest.raises(SpecError):
         audit_tensors(source, initial, terminal, mode)
+
+
+def test_dg_only_source_exempts_goal_decoder_but_not_sensory_contract(tmp_path):
+    import json
+    from hpc_runs.intrmotiv_study.transfer_audit import INTERFACE, _sha256, _source
+
+    checkpoint = tmp_path / "source.pth"
+    torch.save({"model": {"encoder.weight": torch.ones(2)}}, checkpoint)
+    source_config = {key: "fixture" for key in INTERFACE}
+    (tmp_path / "config.json").write_text(json.dumps(source_config))
+    config = {**source_config, "transfer_scope": "dg", "transfer_model_path": str(checkpoint),
+              "transfer_freeze_worker": False}
+    metadata = {"source_checkpoint_sha256": _sha256(checkpoint)}
+    config["hrl_goal_conditioning"] = "different_fresh_decoder"
+    with pytest.raises(SpecError, match="hrl_goal_conditioning"):
+        _source(config, metadata, {})
+    assert _source(config, metadata, {}, require_goal_interface=False)[1]
+    config["depth_sensor_inverse"] = True
+    with pytest.raises(SpecError, match="depth_sensor_inverse"):
+        _source(config, metadata, {}, require_goal_interface=False)
+    config["depth_sensor_inverse"] = False
+    config["transfer_freeze_worker"] = True
+    with pytest.raises(SpecError, match="fresh worker"):
+        _source(config, metadata, {}, require_goal_interface=False)

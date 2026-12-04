@@ -100,11 +100,12 @@ def _changes(before, after, prefixes):
     return [key for key in keys if not torch.equal(before[key], after[key])]
 
 
-def _interface_errors(source, destination):
+def _interface_errors(source, destination, *, require_goal_interface=True):
     return [
         f"source interface mismatch {key}: {source.get(key)!r} vs {destination.get(key)!r}"
         for key in (*INTERFACE, *(key for key in DETECTOR_INTERFACE if key in source))
-        if key not in source or source[key] != destination.get(key)
+        if (require_goal_interface or key != "hrl_goal_conditioning")
+        and (key not in source or source[key] != destination.get(key))
     ] + [
         f"source interface mismatch {key}"
         for key in FALSE_DEFAULTS
@@ -112,7 +113,7 @@ def _interface_errors(source, destination):
     ]
 
 
-def _source(config, metadata, cache):
+def _source(config, metadata, cache, *, require_goal_interface=True):
     declared = metadata.get("source_checkpoint")
     # A scratch arm still names the source as a comparison reference, never as
     # an initializer. This lets the same audit reject accidentally copied DG,
@@ -137,7 +138,12 @@ def _source(config, metadata, cache):
         cache[key] = (digest, _checkpoint(path)["model"], json.loads(config_path.read_text()))
     digest, model, source_config = cache[key]
     _require(digest == str(expected).lower(), f"source checkpoint SHA-256 mismatch: {path}")
-    errors = _interface_errors(source_config, config)
+    if not require_goal_interface:
+        # DG-only initialization does not transfer the source command decoder.
+        # Keep the default strict for policy-transfer and frozen-worker audits.
+        _require(config.get("transfer_scope") == "dg" and not config.get("transfer_freeze_worker"),
+                 "goal-interface exemption requires DG-only transfer and a fresh worker")
+    errors = _interface_errors(source_config, config, require_goal_interface=require_goal_interface)
     _require(not errors, "; ".join(errors))
     return model, digest
 
