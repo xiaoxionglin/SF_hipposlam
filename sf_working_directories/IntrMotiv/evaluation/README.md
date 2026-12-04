@@ -174,6 +174,24 @@ Unit tests cover source coverage, cross-model state differences, tampering,
 duplicate/missing shards, censored denominators and explicit submission flags.
 Native qualification is required before a new analysis release is used.
 
+## Prediction context labels
+
+`physical_prediction_strata.py` writes a small, panel-hash-bound sidecar for
+`ca3_action_prediction.py --strata`. For the legacy fixed map it verifies the
+active third Lua map and requires every recorded player center to occupy an
+archived floor cell. Free-space transitions have both endpoints at least 75
+world units from a wall; wall-adjacent transitions have an endpoint within 25.
+These are geometric proximity labels, not native collision flags. For longer
+forecasts they describe the initial transition, not every future step.
+
+The loop diagnostic records same-episode returns to a 50-unit/15-degree pose
+bin after at least one full CA3 window, a 200-unit excursion, and a distinct
+preceding action word. It preserves the paired observation indices. A pose-bin
+return is not a certificate of identical sensory views or exact route aliasing.
+Reset transitions are excluded. Poses and masks are evaluation metadata only;
+the predictor retains its explicit test that privileged pose does not affect
+encoded sensory features.
+
 ## Current Limits
 
 Existing online scalars cannot prove that a target match was intentional, that

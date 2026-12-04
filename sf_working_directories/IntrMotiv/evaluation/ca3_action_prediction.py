@@ -275,6 +275,8 @@ def main():
     parser.add_argument("--source-stride", type=int, default=1)
     parser.add_argument("--calibrate-target-regions", type=Path,
                         help="Write physical peak-cell targets from training episodes only")
+    parser.add_argument("--strata", type=Path,
+                        help="Panel-hash-bound evaluation-only physical-context masks")
     args = parser.parse_args()
     if not os.environ.get("SLURM_JOB_ID"):
         raise RuntimeError("Model/environment loading must run in a Slurm compute job")
@@ -292,6 +294,14 @@ def main():
         raise FileExistsError(output)
     with np.load(args.panel, allow_pickle=False) as archive:
         data = {key: archive[key] for key in archive.files}
+    panel_sha256 = file_sha256(args.panel)
+    strata_metadata = None
+    if args.strata:
+        from .physical_prediction_strata import load_strata
+        masks, strata_metadata = load_strata(args.strata, panel_sha256, data["dones"].shape)
+        if any(key in data for key in masks):
+            raise ValueError("Physical strata must not silently overwrite embedded panel labels")
+        data.update(masks)
     cfg, env, _, actor, checkpoint, device = load_policy_env(args.run_dir, 1, False, 0, args.checkpoint)
     try:
         if getattr(cfg, "study_id", None) != study.study_id:
@@ -344,7 +354,8 @@ def main():
         result = {**study.provenance(), "analysis_schema": "intrmotiv/action-prediction-audit/v1",
                   "run_name": run_name, "checkpoint": str(checkpoint),
                   "checkpoint_sha256": file_sha256(checkpoint), "panel": str(args.panel),
-                  "panel_sha256": file_sha256(args.panel), "streams": reports,
+                  "panel_sha256": panel_sha256, "streams": reports,
+                  "physical_strata": strata_metadata,
                   "diagnostic_source_sha256": file_sha256(__file__),
                   "pose_perturbation_leaves_policy_features_exact": pose_exclusion,
                   "resources": {"model_parameters": sum(p.numel() for p in actor.parameters()),
