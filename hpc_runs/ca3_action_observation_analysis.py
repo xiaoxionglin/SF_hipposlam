@@ -50,22 +50,27 @@ def main():
     if not 0 <= args.row_index < len(rows):
         raise ValueError("Manifest row index out of bounds")
     row = rows[args.row_index]
-    if int(row['target_frames']) != study.telemetry['target_frames'][-1]:
-        print('Nonterminal field row: retained panel, terminal sensory analysis not requested.')
-        return
     from sf_working_directories.IntrMotiv.evaluation.submit_place_field_sweep import workspace_path
     panel = workspace_path(args.panel,'Factual sensory panel')
     output = workspace_path(args.output_dir,'Sensory diagnostics')/row['label_suffix']
     output.mkdir(parents=True,exist_ok=False)
+    # Geometry is needed for readable field/trajectory figures at every saved
+    # age. Derive it from this row's actual panel; only terminal rows proceed
+    # to predictor loading and whole-episode calibration/test partitioning.
+    strata = output/'physical_strata.npz'
+    subprocess.run([sys.executable,'-m','sf_working_directories.IntrMotiv.evaluation.physical_prediction_strata',
+        '--panel',str(panel),'--lua-source',str(root/'deepmindlab_patch/game_scripts/levels/openfield_map2_fixed_loc3_noreward.lua'),
+        '--output',str(strata)],cwd=root,check=True)
+    if int(row['target_frames']) != study.telemetry['target_frames'][-1]:
+        (output/'protocol.json').write_text(json.dumps({**study.provenance(),
+            'scope':'geometry for nonterminal field figures; no sensory model evaluation'},indent=2)+'\n')
+        print('Nonterminal field row: retained panel and geometry; terminal sensory analysis not requested.')
+        return
     with np.load(panel,allow_pickle=False) as archive:
         train,test = episode_partition(archive['dones'])
     split = dict(calibration_episodes=train,test_episodes=test,source_stride=8,horizons=[1,2,4,8,16,32,64],
         scope='whole-episode partition; valid windows within any truncated final episode retained')
     (output/'protocol.json').write_text(json.dumps({**study.provenance(),**split},indent=2)+'\n')
-    strata = output/'physical_strata.npz'
-    subprocess.run([sys.executable,'-m','sf_working_directories.IntrMotiv.evaluation.physical_prediction_strata',
-        '--panel',str(panel),'--lua-source',str(root/'deepmindlab_patch/game_scripts/levels/openfield_map2_fixed_loc3_noreward.lua'),
-        '--output',str(strata)],cwd=root,check=True)
     run_name=Path(row['run_dir']).name.removeprefix('00_')
     command=[sys.executable,'-m','sf_working_directories.IntrMotiv.evaluation.ca3_action_prediction',
         '--study',str(study_path),'--run-dir',row['run_dir'],'--checkpoint',row['checkpoint'],
