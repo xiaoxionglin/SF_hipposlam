@@ -153,6 +153,27 @@ def build_sbatch_command(
             if "," in str(path):
                 raise ValueError("Observation panel path cannot contain Slurm export delimiters")
             export += f",{key}={path}"
+    # Make the common control panel and bounded-process protocol visible in
+    # the print-only command instead of relying on an opaque ALL inheritance.
+    if os.environ.get("INTRMOTIV_COMMON_PREFIX_PANEL") and os.environ.get("INTRMOTIV_PREFIX_DISCOVERY_SEEDS"):
+        raise ValueError("Cannot collect and consume common prefixes together")
+    for key in ("INTRMOTIV_TARGET_REGIONS", "INTRMOTIV_COMMON_PREFIX_PANEL"):
+        if os.environ.get(key):
+            path = workspace_path(os.environ[key], key, workspace_root)
+            if "," in str(path) or not path.is_file():
+                raise ValueError(f"{key} must be an existing path without Slurm export delimiters")
+            export += f",{key}={path}"
+    for key, pattern in (
+        ("INTRMOTIV_RECORD_SENSORY_BRANCHES", r"[01]"),
+        ("INTRMOTIV_PREFIX_DISCOVERY_SEEDS", r"[1-9][0-9]*"),
+        ("INTRMOTIV_PREFIX_DISCOVERY_SEED_START", r"[0-9]+"),
+        ("INTRMOTIV_PREFIX_WORKERS", r"[1-4]"),
+    ):
+        value = os.environ.get(key)
+        if value is not None:
+            if not re.fullmatch(pattern, value):
+                raise ValueError(f"Invalid {key}: {value!r}")
+            export += f",{key}={value}"
     return [
         "sbatch",
         f"--job-name={safe_job_name(job_name_prefix, row.label)}",

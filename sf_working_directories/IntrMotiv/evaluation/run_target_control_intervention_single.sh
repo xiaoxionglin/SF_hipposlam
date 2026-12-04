@@ -101,8 +101,20 @@ if [[ -n ${INTRMOTIV_TARGET_REGIONS:-} ]]; then
   require_workspace_path "$INTRMOTIV_TARGET_REGIONS" "Calibrated target regions"
   extra_args+=(--target-regions "$INTRMOTIV_TARGET_REGIONS")
 fi
+module=sf_working_directories.IntrMotiv.evaluation.target_control_interventions
+if [[ -n ${INTRMOTIV_COMMON_PREFIX_PANEL:-} || -n ${INTRMOTIV_PREFIX_DISCOVERY_SEEDS:-} ]]; then
+  module=sf_working_directories.IntrMotiv.evaluation.matched_process_evaluation
+  extra_args+=(--workers "${INTRMOTIV_PREFIX_WORKERS:-1}")
+  if [[ -n ${INTRMOTIV_COMMON_PREFIX_PANEL:-} ]]; then
+    require_workspace_path "$INTRMOTIV_COMMON_PREFIX_PANEL" "Common prefix panel"
+    extra_args+=(--prefix-panel "$INTRMOTIV_COMMON_PREFIX_PANEL")
+  else
+    extra_args+=(--collect-prefixes --discovery-seeds "$INTRMOTIV_PREFIX_DISCOVERY_SEEDS"
+                 --discovery-seed-start "${INTRMOTIV_PREFIX_DISCOVERY_SEED_START:-31000}")
+  fi
+fi
 /home/fr/fr_xl1014/.conda/envs/SFgit/bin/python \
-  sf_working_directories/IntrMotiv/evaluation/target_control_interventions.py \
+  -m "$module" \
   --manifest "$manifest" \
   --row-index "$row_index" \
   --out-dir "$output_dir/raw" \

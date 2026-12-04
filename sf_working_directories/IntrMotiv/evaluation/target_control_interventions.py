@@ -321,6 +321,10 @@ def run_landmark_matched_interventions(
     target_regions=None,
     branch_observer=None,
     common_target_panel=False,
+    collect_prefixes=False,
+    discovery_seed_start=31000,
+    discovery_attempts=None,
+    prefix_panel=None,
 ):
     """Execute different commands from identical engine/prefix states.
 
@@ -330,6 +334,9 @@ def run_landmark_matched_interventions(
     target's own command and all selected alternative commands score that target.
     """
     from sample_factory.algo.utils.make_env import make_env_func_batched
+    from sf_working_directories.IntrMotiv.evaluation.matched_prefix_panels import (
+        SCHEMA, observation_digest, seal_panel, validate_panel, validate_previous_action,
+    )
 
     n = int(cfg.Hippo_n_feature)
     # Regions come from an independent calibration panel, never these trials.
@@ -348,7 +355,22 @@ def run_landmark_matched_interventions(
         pairs = np.zeros((n, n), dtype=bool)
         pairs[:, sorted(regions)] = True
     np.fill_diagonal(pairs, False)
+    if (collect_prefixes or prefix_panel is not None) and not common_target_panel:
+        raise ValueError("Portable prefixes require a common calibrated command panel")
+    if collect_prefixes and prefix_panel is not None:
+        raise ValueError("Cannot collect and consume a prefix panel together")
+    if collect_prefixes and discovery_attempts is None:
+        raise ValueError("Prefix collection requires an explicit bounded discovery interval")
+    if discovery_attempts is not None and not 1 <= discovery_attempts <= 16:
+        raise ValueError("Discovery processes are bounded to 16 fresh engines")
+    if prefix_panel is not None:
+        validate_panel(prefix_panel, n_nodes=n, n_actions=actor.action_space.n, regions=regions)
+        if not 1 <= len(prefix_panel["starts"]) <= 4:
+            raise ValueError("Execution processes are bounded to four retained starts")
+        if sum(1 + len(row["targets"]) for row in prefix_panel["starts"]) > 16:
+            raise ValueError("Execution process exceeds sixteen fresh engine constructions")
     rows, panel, missing = [], {}, []
+    repeat_numbers, discovery_seeds = {}, []
     decisions = 0
     ambiguous_discovery_observations = 0
     ambiguous_trial_observations = 0
@@ -408,51 +430,70 @@ def run_landmark_matched_interventions(
 
     try:
         with torch.no_grad():
-            # Bounded discovery; record multiple starts per source where possible.
-            for attempt in range(max_sources * repeats * discovery_multiplier):
-                if decisions + prefix_cap >= decision_cap // 4:
-                    break
-                seed = 31000 + attempt
-                obs, state = fresh(seed)
-                prefix = []
-                actions = np.random.default_rng(seed).integers(0, actor.action_space.n, prefix_cap)
-                for action in actions:
-                    h = actor.forward_head(prepare_and_normalize_obs(actor, obs))
-                    active = torch.nonzero(h[0, :n] > 0).flatten()
-                    ambiguous_discovery_observations += int(active.numel() > 1)
-                    source = int(active.item()) if active.numel() == 1 else -1
-                    if (
-                        source >= 0
-                        and (focus_sources is None or source in focus_sources)
-                        and (source in panel or len(panel) < max_sources)
-                    ):
-                        targets = np.flatnonzero(pairs[source]).tolist()
-                        if focus_target is not None:
-                            if focus_target in targets:
-                                targets.remove(focus_target)
-                                targets.sort(key=lambda target: -float(graph.passive_confidence[source, target]))
-                                targets = [focus_target] + targets[: max(1, targets_per_source - 1)]
-                            else:
-                                targets = []
-                        else:
-                            # Deterministic rotation exposes the same calibrated
-                            # destinations across repeats and across models.
-                            if common_target_panel and targets:
+            if prefix_panel is None:
+                attempts = (discovery_attempts if discovery_attempts is not None
+                            else max_sources * repeats * discovery_multiplier)
+                for attempt in range(attempts):
+                    if decisions + prefix_cap >= decision_cap // 4:
+                        break
+                    seed = discovery_seed_start + attempt
+                    discovery_seeds.append(seed)
+                    obs, state = fresh(seed)
+                    prefix, witnessed = [], set()
+                    actions = np.random.default_rng(seed).integers(0, actor.action_space.n, prefix_cap)
+                    for action in actions:
+                        h = actor.forward_head(prepare_and_normalize_obs(actor, obs))
+                        active = torch.nonzero(h[0, :n] > 0).flatten()
+                        ambiguous_discovery_observations += int(active.numel() > 1)
+                        source = int(active.item()) if active.numel() == 1 else -1
+                        if (source >= 0 and (not collect_prefixes or source not in witnessed)
+                                and (focus_sources is None or source in focus_sources)
+                                and (source in panel or len(panel) < max_sources)):
+                            targets = np.flatnonzero(pairs[source]).tolist()
+                            if focus_target is not None:
+                                if focus_target in targets:
+                                    targets.remove(focus_target)
+                                    targets.sort(key=lambda target: -float(graph.passive_confidence[source, target]))
+                                    targets = [focus_target] + targets[:max(1, targets_per_source - 1)]
+                                else:
+                                    targets = []
+                            elif common_target_panel and targets:
                                 start = len(panel.get(source, [])) * targets_per_source % len(targets)
                                 targets = targets[start:] + targets[:start]
                             targets = targets[:targets_per_source]
-                        if len(targets) >= 2 and len(panel.get(source, [])) < repeats:
-                            panel.setdefault(source, []).append((seed, list(prefix), targets, signature(obs, state)))
+                            if len(targets) >= 2 and (collect_prefixes or len(panel.get(source, [])) < repeats):
+                                panel.setdefault(source, []).append((seed, list(prefix), targets, signature(obs, state)))
+                                witnessed.add(source)
+                                if not collect_prefixes:
+                                    break
+                        _, state = actor.forward_core(h, state)
+                        obs, done = advance(int(action))
+                        prefix.append(int(action))
+                        if done:
                             break
-                    _, state = actor.forward_core(h, state)
-                    obs, done = advance(int(action))
-                    prefix.append(int(action))
-                    if done:
+                    if (not collect_prefixes and len(panel) == max_sources
+                            and all(len(v) == repeats for v in panel.values())):
                         break
-                if len(panel) == max_sources and all(len(v) == repeats for v in panel.values()):
-                    break
-            for source, starts in sorted(panel.items()):
-                for rep, (seed, prefix, targets, reference) in enumerate(starts):
+            else:
+                # Reconstruct each model's own recurrent boundary while checking
+                # the same factual observation/pose from the independent panel.
+                for entry in prefix_panel["starts"]:
+                    source, seed, prefix = entry["source"], entry["seed"], entry["prefix"]
+                    obs, state = replay(seed, prefix)
+                    reference = signature(obs, state)
+                    validate_previous_action(reference, prefix, actor.action_space.n)
+                    if observation_digest(reference) != entry["observation_sha256"]:
+                        raise RuntimeError("Persisted prefix observation did not reproduce exactly")
+                    h = actor.forward_head(prepare_and_normalize_obs(actor, obs))
+                    active = torch.nonzero(h[0, :n] > 0).flatten()
+                    if active.numel() != 1 or int(active.item()) != source:
+                        raise RuntimeError("Persisted prefix source identity changed")
+                    panel.setdefault(source, []).append((seed, prefix, entry["targets"], reference))
+                    repeat_numbers.setdefault(source, []).append(entry["repeat"])
+            execution_panel = {} if collect_prefixes else panel
+            for source, starts in sorted(execution_panel.items()):
+                for local_repeat, (seed, prefix, targets, reference) in enumerate(starts):
+                    rep = repeat_numbers.get(source, list(range(len(starts))))[local_repeat]
                     horizon = (physical_horizon if common_target_panel
                                else max(pair_deadline(graph, source, t) for t in targets))
                     if physical_horizon is not None:
@@ -577,10 +618,23 @@ def run_landmark_matched_interventions(
         env.close()
     if any(not torch.equal(v, actor.state_dict()[k]) for k, v in before.items()):
         raise RuntimeError("Policy or graph changed during matched intervention")
+    if collect_prefixes:
+        entries = [dict(source=source, repeat=rep, seed=seed, prefix=prefix, targets=targets,
+                        observation_sha256=observation_digest(reference))
+                   for source, starts in sorted(panel.items())
+                   for rep, (seed, prefix, targets, reference) in enumerate(starts)]
+        exported = seal_panel(dict(schema=SCHEMA, starts=entries, discovery_seeds=discovery_seeds,
+            discovery_decisions=decisions, prefix_cap=prefix_cap,
+            policy_frozen=True, graph_frozen=True,
+            selection="first exclusive source per seed; no command trials or success selection"))
+        return pd.DataFrame(), dict(protocol="matched-prefix-discovery-v1", prefix_panel=exported,
+            decisions=decisions, policy_frozen=True, graph_frozen=True,
+            ambiguous_discovery_observations=ambiguous_discovery_observations)
     differences, physical_differences = [], []
     for source, starts in panel.items():
-        for rep in range(len(starts)):
-            for target in starts[rep][2]:
+        for local_repeat in range(len(starts)):
+            rep = repeat_numbers.get(source, list(range(len(starts))))[local_repeat]
+            for target in starts[local_repeat][2]:
                 group = [r for r in rows if r["source"] == source and r["repeat"] == rep and r["target"] == target]
                 actual = [float(r["hit"]) for r in group if r["commanded"] and not r["censored"]]
                 alternate = [float(r["hit"]) for r in group if not r["commanded"] and not r["censored"]]
@@ -597,22 +651,23 @@ def run_landmark_matched_interventions(
         int(pairs[source].sum() >= 2 and (focus_target is None or pairs[source, focus_target]))
         for source in eligible_sources
     )
-    if len(panel) < min(max_sources, supported_sources):
+    if prefix_panel is None and len(panel) < min(max_sources, supported_sources):
         missing.append(
             dict(reason="source_discovery_limit", requested=min(max_sources, supported_sources), found=len(panel))
         )
-    if supported_sources < max_sources:
+    if prefix_panel is None and supported_sources < max_sources:
         missing.append(
             dict(reason="insufficient_observed_outgoing_pairs", requested=max_sources, supported=supported_sources)
         )
     for source, starts in panel.items():
-        if len(starts) < repeats:
+        if prefix_panel is None and len(starts) < repeats:
             missing.append(
                 dict(reason="insufficient_repeated_starts", source=source, requested=repeats, found=len(starts))
             )
     action_distances = []
     for source, starts in panel.items():
-        for rep in range(len(starts)):
+        for local_repeat in range(len(starts)):
+            rep = repeat_numbers.get(source, list(range(len(starts))))[local_repeat]
             commands = {
                 r["command"]: np.asarray(json.loads(r["initial_action_probabilities"]))
                 for r in rows
@@ -655,6 +710,8 @@ def run_landmark_matched_interventions(
         physical_target_regions={str(k): list(v) for k, v in regions.items()},
         physical_target_scope="independent calibrated regions; detector hits remain separate",
         command_panel_source="common_calibrated_targets" if common_target_panel else "model_passive_graph",
+        prefix_panel_sha256=(prefix_panel.get("parent_sha256", prefix_panel["sha256"])
+                             if prefix_panel is not None else None),
     )
     return pd.DataFrame(rows), summary
 
@@ -841,6 +898,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--target-regions", type=pathlib.Path,
                         help="Independent calibrated DG destination boxes with provenance")
     parser.add_argument("--record-sensory-branches", action="store_true")
+    prefixes = parser.add_mutually_exclusive_group()
+    prefixes.add_argument("--prefix-panel", type=pathlib.Path,
+                          help="Reviewed common prefix slice with at most four starts")
+    prefixes.add_argument("--collect-prefixes", action="store_true",
+                          help="Collect source witnesses only; never execute goal commands")
+    parser.add_argument("--discovery-seed-start", type=int, default=31000)
+    parser.add_argument("--discovery-attempts", type=int,
+                        help="Bound a discovery child to at most sixteen native engines")
     return parser.parse_args()
 
 
@@ -867,6 +932,17 @@ def main() -> None:
         if not regions.get("calibration_panel_sha256"):
             raise ValueError("Physical target regions require independent calibration provenance")
         landmark_options["target_regions"] = regions["regions"]
+    if args.prefix_panel or args.collect_prefixes:
+        if intervention.get("evaluation") != "landmark-matched-commands-v1":
+            raise ValueError("Portable prefixes require the canonical matched-command protocol")
+        if args.prefix_panel:
+            panel_path = workspace_path(args.prefix_panel, "Common prefix panel", must_exist=True)
+            landmark_options["prefix_panel"] = json.loads(panel_path.read_text())
+        else:
+            if args.record_sensory_branches:
+                raise ValueError("Source discovery cannot record command branches")
+            landmark_options.update(collect_prefixes=True, discovery_seed_start=args.discovery_seed_start,
+                                    discovery_attempts=args.discovery_attempts)
     if int(row["target_frames"]) not in intervention.get("target_frames", [75000000]):
         raise ValueError("Intervention target must match the reviewed manifest provenance")
     trials, summary = run_interventions(

@@ -141,6 +141,39 @@ and `run_place_field_sweep_single.sh` evaluates that row.
 sheet per condition and family-level spatial-information/map-cosine
 trajectories. All tools require an explicit workspace output directory.
 
+## Bounded common-prefix command evaluation
+
+`matched_process_evaluation.py` extends the existing manifest backend without
+changing training. A discovery job records the first exclusive DG event per
+source in each prespecified random-action prefix. It merges disjoint seed
+chunks, retains the earliest witnesses per source, and rotates independently
+calibrated target IDs across repeats. Missing sources and repeats stay explicit.
+No command outcome participates in source selection.
+
+Set `INTRMOTIV_TARGET_REGIONS` to the independent calibration JSON and either
+`INTRMOTIV_PREFIX_DISCOVERY_SEEDS` (for collection) or
+`INTRMOTIV_COMMON_PREFIX_PANEL` (for execution). Use the established
+`submit_place_field_sweep.py` and `run_target_control_intervention_single.sh`,
+including print-only review. These settings are explicitly exported in the
+reviewed Slurm command. `INTRMOTIV_PREFIX_WORKERS` allows one to four child
+processes inside the ordinary job; it does not create a Slurm array.
+
+Each discovery child creates at most sixteen fresh engines. Each execution
+child handles at most four starts and sixteen fresh engines. A common start
+digest binds actual observations and physical pose across models. The optional
+previous-action observation is verified against the retained action word;
+baseline environments omit that field. Each model reconstructs its own
+recurrent state and retains the original exact within-model branch checks.
+
+The parent audits every planned source/repeat/command/target row before merging
+outputs. Completed child artifacts survive failures; existing parent outputs
+are never silently reused or overwritten. Censoring bounds retain the fixed
+physical-entry denominator alongside complete-pair summaries. The total
+per-model budget includes the shared discovery cost and reference replays.
+Unit tests cover source coverage, cross-model state differences, tampering,
+duplicate/missing shards, censored denominators and explicit submission flags.
+Native qualification is required before a new analysis release is used.
+
 ## Current Limits
 
 Existing online scalars cannot prove that a target match was intentional, that
