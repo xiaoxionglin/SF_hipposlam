@@ -12,6 +12,9 @@ export PYTHONPATH="$$PWD:/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/SF_
 export INTRMOTIV_WORKSPACE_ROOT=/work/classic/fr_xl1014-corridor-geometry
 export PYTHONDONTWRITEBYTECODE=1
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+# Mesa's shared shader database can deadlock on distributed filesystem locks
+# when many native DMLab processes initialize together. Compile in memory.
+export MESA_SHADER_CACHE_DISABLE=true
 export XDG_CACHE_HOME=/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/SF_hipposlam/runtime/ca3_action_transport/cache
 export TORCH_HOME=/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/SF_hipposlam/runtime/cache/torch
 export MPLCONFIGDIR="$$XDG_CACHE_HOME/matplotlib"
