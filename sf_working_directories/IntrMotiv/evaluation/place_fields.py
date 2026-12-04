@@ -173,9 +173,9 @@ def load_policy_env(
     cfg.num_envs = 1
     geometry_environment = cfg.env in {"corridor_geometry_noreward", "easy_landmark_maze_noreward"}
     cfg.with_pos_obs = not geometry_environment
-    if geometry_environment:
-        # Evaluation must not consume the training cache's unused reset seeds.
-        cfg.dmlab_use_level_cache = False
+    # Evaluation must not consume the training cache's unused reset seeds,
+    # including legacy openfield maps that do not use geometry manifests.
+    cfg.dmlab_use_level_cache = False
     cfg.no_render = True
     cfg.use_jit = False
     cfg.device = "cpu"

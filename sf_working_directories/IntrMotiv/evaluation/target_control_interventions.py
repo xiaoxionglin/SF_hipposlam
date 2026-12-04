@@ -325,7 +325,8 @@ def run_landmark_matched_interventions(
     """Execute different commands from identical engine/prefix states.
 
     Prefixes are selected by exclusive source observations, never trial success.
-    Only observed outgoing passive pairs form the evaluation panel. Both a
+    By default, observed passive pairs form the panel. An explicit common
+    calibrated panel instead fixes the target vocabulary across models. Both a
     target's own command and all selected alternative commands score that target.
     """
     from sample_factory.algo.utils.make_env import make_env_func_batched
