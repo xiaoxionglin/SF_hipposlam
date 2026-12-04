@@ -555,13 +555,14 @@ def run_landmark_matched_interventions(
                                     target_region_entry=(region_first.get(target) is not None
                                                          and not region_start.get(target, False)) if target in regions else None,
                                     target_region_first_time=region_first.get(target),
+                                    physical_censored=(done and elapsed < horizon and region_first.get(target) is None),
                                 )
                             )
     finally:
         env.close()
     if any(not torch.equal(v, actor.state_dict()[k]) for k, v in before.items()):
         raise RuntimeError("Policy or graph changed during matched intervention")
-    differences = []
+    differences, physical_differences = [], []
     for source, starts in panel.items():
         for rep in range(len(starts)):
             for target in starts[rep][2]:
@@ -570,6 +571,12 @@ def run_landmark_matched_interventions(
                 alternate = [float(r["hit"]) for r in group if not r["commanded"] and not r["censored"]]
                 if actual and alternate:
                     differences.append(actual[0] - float(np.mean(alternate)))
+                physical = [r for r in group if r["target_region_available"] and not r["target_region_start_inside"]
+                            and not r["physical_censored"]]
+                actual_physical = [float(r["target_region_entry"]) for r in physical if r["commanded"]]
+                alternate_physical = [float(r["target_region_entry"]) for r in physical if not r["commanded"]]
+                if actual_physical and alternate_physical:
+                    physical_differences.append(actual_physical[0] - float(np.mean(alternate_physical)))
     eligible_sources = range(n) if focus_sources is None else focus_sources
     supported_sources = sum(
         int(pairs[source].sum() >= 2 and (focus_target is None or pairs[source, focus_target]))
@@ -617,6 +624,9 @@ def run_landmark_matched_interventions(
         policy_frozen=True,
         graph_frozen=True,
         paired_arrival_lift=float(np.mean(differences)) if differences else None,
+        paired_detector_hit_lift=float(np.mean(differences)) if differences else None,
+        paired_physical_entry_lift=float(np.mean(physical_differences)) if physical_differences else None,
+        paired_physical_comparisons=len(physical_differences),
         paired_comparisons=len(differences),
         trial_status="paired_trials_available" if differences else "unresolved_no_paired_trials",
         ambiguous_discovery_observations=ambiguous_discovery_observations,

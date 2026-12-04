@@ -122,6 +122,9 @@ def test_physical_regions_are_separate_and_observer_records_executed_actions(mon
     assert frame[frame.commanded].hit.all()
     assert not frame[frame.commanded].target_region_entry.any()
     assert frame[~frame.commanded].target_region_entry.all()
+    assert summary["paired_detector_hit_lift"] == 1
+    assert summary["paired_physical_entry_lift"] == -1
+    assert summary["paired_physical_comparisons"] == 2
     assert len(branches) == 2
     for branch in branches:
         assert branch["actions"] == [branch["command"]] * len(branch["sensory"])
