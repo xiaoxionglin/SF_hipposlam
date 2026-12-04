@@ -77,6 +77,35 @@ def transport_diagnostics(memory):
         scope='Stored tag coordinates; no geometric coordinate change or pose supervision; magnitudes depend on this basis.')
 
 
+class KnownStaticBypass:
+    """Diagnostic: retain declared static context from the source observation.
+
+    The canonical recursive transition still predicts every changing channel.
+    This wrapper receives no future observations and changes no model weights.
+    A caller must separately justify that the selected context is static over
+    its evaluation protocol; selecting channels by forecast accuracy is invalid.
+    """
+    def __init__(self, predictor, indices):
+        self.predictor = predictor
+        self.indices = tuple(indices)
+        if (not self.indices or len(set(self.indices)) != len(self.indices)
+                or any(not isinstance(index, int) or not 0 <= index < predictor.bypass_size for index in self.indices)):
+            raise ValueError('Require unique valid indices of known static bypass context')
+
+    def imagine(self, memory, scalar, state, bypass, actions):
+        known = bypass[:, self.indices].clone()
+        def retain_context(_module, _inputs, output):
+            dg, predicted, shifted_scalar, shifted_memory = output
+            predicted = predicted.clone()
+            predicted[:, self.indices] = known
+            return dg, predicted, shifted_scalar, shifted_memory
+        handle = self.predictor.register_forward_hook(retain_context)
+        try:
+            return self.predictor.imagine(memory, scalar, state, bypass, actions)
+        finally:
+            handle.remove()
+
+
 def valid_starts(valid, done, episode, horizon, selected_episodes):
     """Every observation and action in a forecast stays in one valid episode."""
     if horizon < 1 or len(valid) != len(done) or len(valid) != len(episode):

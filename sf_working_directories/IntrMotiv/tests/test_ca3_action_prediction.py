@@ -149,3 +149,24 @@ def test_learned_map_inspection_preserves_weights_and_shared_rank_one_commutes()
     assert all(torch.equal(value,mem.state_dict()[key]) for key,value in before.items())
     mem.mode='per_action';mem.transport=LowRankActionTransport(4,1,5,'per_action')
     assert max(row['frobenius_norm'] for row in transport_diagnostics(mem)['commutators'])>1e-8
+
+
+def test_known_static_context_copies_only_source_values_and_removes_hook():
+    from sf_working_directories.IntrMotiv.evaluation.ca3_action_prediction import KnownStaticBypass
+    mem=memory();predictor=ActionMemoryPrediction(mem,2,0)
+    with torch.no_grad():
+        predictor.network.weight.zero_();predictor.network.bias.fill_(1.)
+    scalar=torch.zeros(2,mem.n_dg,mem.expanded);state=torch.zeros(2,mem.state_size)
+    bypass=torch.tensor([[2.,9.],[3.,7.]])
+    actions=torch.zeros(2,3,dtype=torch.long)
+    before={key:value.clone() for key,value in predictor.state_dict().items()}
+    plain=predictor.imagine(mem,scalar,state,bypass,actions)
+    held=KnownStaticBypass(predictor,[1]).imagine(mem,scalar,state,bypass,actions)
+    assert torch.equal(plain[0][:,0],held[0][:,0])
+    assert torch.equal(held[1][:,:,1],bypass[:,1,None].expand(-1,3))
+    assert torch.equal(held[1][:,:,0],plain[1][:,:,0])
+    assert not predictor._forward_hooks
+    assert all(torch.equal(value,predictor.state_dict()[key]) for key,value in before.items())
+    assert torch.equal(predictor.imagine(mem,scalar,state,bypass,actions)[1],plain[1])
+    with pytest.raises(ValueError,match='unique valid'):
+        KnownStaticBypass(predictor,[1,1])
