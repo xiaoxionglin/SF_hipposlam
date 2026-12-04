@@ -206,7 +206,17 @@ def evaluate_stream(memory, predictor, dg, bypass, actions, valid, done, episode
             for t in valid_starts(valid, done, episode, horizon, train_episodes)
         }
         if not len(test):
-            rows.append({"horizon": horizon, "status": "no_valid_test_windows", "rows": 0})
+            models = ["zero", "persistence", "training_frequency", "fitted_state_only"]
+            if predictor is not None:
+                models.append("trained_model")
+                if len(supported) > 1:
+                    models.append("candidate_action_relabel_control")
+            empty = np.empty((0, memory.n_dg))
+            for name in models:
+                for stratum in ("all", "long_DG_silent_gap", "absent_from_calibration_action_words", *supplied_strata):
+                    rows.append(dict(horizon=horizon, model=name, stratum=stratum,
+                        status="no_valid_test_windows", bypass_mse=None,
+                        nonfinite_bypass_prediction_rows=0, **sensory_metrics(empty, empty)))
             continue
         predictions, relabeled_predictions, baseline = [], [], []
         for offset in range(0, len(test), batch_size):
@@ -249,10 +259,14 @@ def evaluate_stream(memory, predictor, dg, bypass, actions, valid, done, episode
             for stratum, selected in masks.items():
                 row = dict(horizon=horizon, model=name, stratum=stratum,
                            **sensory_metrics(pred_dg[selected], target[selected]))
-                row["bypass_mse"] = (sensory_metrics(pred_bypass[selected], target_bypass[selected])["mse"]
-                                     if pred_bypass is not None else None)
+                bypass_metrics = (sensory_metrics(pred_bypass[selected], target_bypass[selected])
+                                  if pred_bypass is not None else None)
+                row["bypass_mse"] = bypass_metrics["mse"] if bypass_metrics else None
+                row["nonfinite_bypass_prediction_rows"] = (bypass_metrics["nonfinite_prediction_rows"]
+                                                           if bypass_metrics else 0)
                 rows.append(row)
-    return {"metrics": rows, "train_pairs": len(train), "training_action_support": support,
+    return {"metrics": rows, "horizons": sorted(set(horizons)), "source_stride": source_stride,
+            "train_pairs": len(train), "training_action_support": support,
             "episode_split": {"train": sorted(train_episodes), "test": sorted(test_episodes)},
             "missing_certified_strata": sorted({"free_space", "wall_contact", "repeated_landmark", "loop_route_merge"} - set(supplied_strata)),
             "scope": "factual common-panel prediction; no executed alternate-command evidence",

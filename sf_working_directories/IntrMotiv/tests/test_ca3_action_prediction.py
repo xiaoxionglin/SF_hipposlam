@@ -90,7 +90,7 @@ def test_evaluator_uses_complete_episode_split_and_train_frequency():
     done = np.zeros(12, dtype=bool); done[[5, 11]] = True
     episode = np.repeat([0, 1], 6)
     report = evaluate_stream(mem, predictor, dg, bypass, actions, np.ones(12, bool), done,
-                             episode, [0], [1], horizons=[1, 3], batch_size=2)
+                             episode, [0], [1], horizons=[1, 3, 8], batch_size=2)
     assert report["train_pairs"] == 5
     assert report["training_action_support"] == [1, 1, 1, 1, 1]
     frequency = next(row for row in report["metrics"] if row.get("model") == "training_frequency"
@@ -98,7 +98,10 @@ def test_evaluator_uses_complete_episode_split_and_train_frequency():
     assert frequency["mse"] == 6.5  # [2,0] versus [0,3], never test-mean fitted.
     counts = [row["rows"] for row in report["metrics"]
               if row.get("model") == "trained_model" and row["stratum"] == "all"]
-    assert counts == [5, 3]
+    assert counts == [5, 3, 0]
+    assert report["horizons"] == [1, 3, 8] and report["source_stride"] == 1
+    unsupported = [row for row in report["metrics"] if row["horizon"] == 8]
+    assert unsupported and all(row["rows"] == 0 and row["mse"] is None for row in unsupported)
     assert report["action_control"]["permutation"] == [1, 2, 3, 4, 0]
     assert any(row.get("model") == "candidate_action_relabel_control" for row in report["metrics"])
     assert "wall_contact" in report["missing_certified_strata"]

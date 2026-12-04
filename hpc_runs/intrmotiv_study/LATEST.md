@@ -1,6 +1,6 @@
 # Latest Standardized Workflow
 
-- Implementation: `1.17.1` (declare metric applicability and qualify fixed-DG action-memory learning)
+- Implementation: `1.18.0` (optional complete-denominator analysis; production releases remain pinned)
 - Study schema: `intrmotiv/study/v1`
 - Canonical package: `hpc_runs/intrmotiv_study/`
 - NEMO2 verified 1.14.0 source: `/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_merge_20260926/global_defaults_v114/hpc_runs/intrmotiv_study/`
@@ -10,6 +10,23 @@
 - NEMO2 active checkout: `/home/fr/fr_xl1014/SF_git_XXL/SF_hipposlam/` (still workflow 1.10.1 while jobs use it)
 - Canonical guide: `04_implementation/standardized_study_workflow.md`
 - Reference study: `hpc_runs/studies/graph_stabilized_recruitment.study.json`
+
+## 1.18.0 complete-denominator analysis
+
+The shared `summarize_records` and `linear_contrasts` APIs accept
+`require_complete=True`. This mode retains expected/missing replicate counts,
+keeps all-missing contrasts visible, and leaves mean/SD undefined if a declared
+replicate is nonfinite. Existing callers retain the historical finite-subset
+behavior unless they request the new mode.
+
+`hpc_runs/ca3_action_transport_analysis.py` is a thin StudySpec/report adapter.
+It requires the complete declared cohort and canonical terminal checkpoint
+manifest, verifies frozen models and common sensory data, weights streams by
+actual target support, and uses the complete-denominator APIs. Baseline arms
+without an auxiliary and unsupported action controls remain explicit. Paired
+bootstrap intervals use learning seeds, not forecast rows, as replicates.
+This analysis release does not change the submitted 80-cell StudySpec or its
+training runtime, which remain pinned to workflow 1.17.1 and `998bdcee`.
 
 ## 1.17.1 DG-only source interface audit
 

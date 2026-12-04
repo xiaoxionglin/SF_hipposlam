@@ -29,8 +29,15 @@ def summarize_records(
     records: Iterable[Mapping[str, Any]],
     group_by: Sequence[str],
     metrics: Sequence[str],
+    *,
+    require_complete: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return wide mean, sample-SD, and finite-count summaries."""
+    """Return wide mean, sample-SD, and finite-count summaries.
+
+    Complete-denominator mode retains missing counts and leaves aggregate
+    moments undefined when any declared member is nonfinite. It prevents a
+    diverged or unavailable replicate from silently changing the estimand.
+    """
 
     grouped: dict[tuple[Any, ...], list[Mapping[str, Any]]] = defaultdict(list)
     for record in records:
@@ -42,9 +49,13 @@ def summarize_records(
         for metric in metrics:
             values = [_number(member.get(metric), metric) for member in members]
             finite = [value for value in values if math.isfinite(value)]
-            row[f"{metric}__mean"] = fmean(finite) if finite else math.nan
-            row[f"{metric}__sd"] = stdev(finite) if len(finite) > 1 else math.nan
+            complete = not require_complete or len(finite) == len(values)
+            row[f"{metric}__mean"] = fmean(finite) if finite and complete else math.nan
+            row[f"{metric}__sd"] = stdev(finite) if len(finite) > 1 and complete else math.nan
             row[f"{metric}__n"] = len(finite)
+            if require_complete:
+                row[f"{metric}__n_expected"] = len(values)
+                row[f"{metric}__n_missing"] = len(values) - len(finite)
         rows.append(row)
     return rows
 
@@ -59,6 +70,8 @@ def linear_contrasts(
     group_by: Sequence[str],
     replicate_by: Sequence[str],
     contrasts: Sequence[Mapping[str, Any]],
+    *,
+    require_complete: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Evaluate explicit within-replicate linear contrasts.
 
@@ -113,17 +126,20 @@ def linear_contrasts(
     summary_fields = [*group_by, "contrast", "metric"]
     for row in detailed:
         value = float(row["value"])
-        if math.isfinite(value):
+        if math.isfinite(value) or require_complete:
             summary_groups[_key(row, summary_fields)].append(value)
     summary: list[dict[str, Any]] = []
     for group_key in sorted(summary_groups, key=lambda value: tuple(map(str, value))):
-        values = summary_groups[group_key]
-        summary.append(
-            {
+        declared = summary_groups[group_key]
+        values = [value for value in declared if math.isfinite(value)]
+        complete = not require_complete or len(values) == len(declared)
+        row = {
                 **dict(zip(summary_fields, group_key)),
-                "mean": fmean(values),
-                "sd": stdev(values) if len(values) > 1 else math.nan,
+                "mean": fmean(values) if values and complete else math.nan,
+                "sd": stdev(values) if len(values) > 1 and complete else math.nan,
                 "n": len(values),
             }
-        )
+        if require_complete:
+            row.update(n_expected=len(declared), n_missing=len(declared) - len(values))
+        summary.append(row)
     return detailed, summary
