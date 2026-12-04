@@ -94,6 +94,7 @@ export DMLAB_CACHE_DIR=$output_dir/dmlab_cache
 export XDG_CACHE_HOME=$output_dir/cache
 export WANDB_DIR=$output_dir/wandb
 export WANDB_MODE=disabled
+export MESA_SHADER_CACHE_DISABLE=true
 export TORCH_HOME="$workspace_root/IntrMotiv/SF_hipposlam/runtime/cache/torch"
 require_workspace_path "$TMPDIR" "TMPDIR"
 require_workspace_path "$DMLAB_CACHE_DIR" "DMLab cache"

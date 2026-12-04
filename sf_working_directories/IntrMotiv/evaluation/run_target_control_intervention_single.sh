@@ -69,6 +69,7 @@ export DMLAB_CACHE_DIR=$output_dir/dmlab_cache
 export XDG_CACHE_HOME=$output_dir/cache
 export WANDB_DIR=$output_dir/wandb
 export WANDB_MODE=disabled
+export MESA_SHADER_CACHE_DISABLE=true
 require_workspace_path "$TMPDIR" "TMPDIR"
 require_workspace_path "$DMLAB_CACHE_DIR" "DMLab cache"
 require_workspace_path "$XDG_CACHE_HOME" "XDG cache"
@@ -92,10 +93,18 @@ export MKL_NUM_THREADS=${SLURM_CPUS_PER_TASK:-4}
 export OPENBLAS_NUM_THREADS=${SLURM_CPUS_PER_TASK:-4}
 
 decision_cap=${PLACE_FIELD_MAX_FRAMES:-100000}
+extra_args=()
+if [[ ${INTRMOTIV_RECORD_SENSORY_BRANCHES:-0} == 1 ]]; then
+  extra_args+=(--record-sensory-branches)
+fi
+if [[ -n ${INTRMOTIV_TARGET_REGIONS:-} ]]; then
+  require_workspace_path "$INTRMOTIV_TARGET_REGIONS" "Calibrated target regions"
+  extra_args+=(--target-regions "$INTRMOTIV_TARGET_REGIONS")
+fi
 /home/fr/fr_xl1014/.conda/envs/SFgit/bin/python \
   sf_working_directories/IntrMotiv/evaluation/target_control_interventions.py \
   --manifest "$manifest" \
   --row-index "$row_index" \
   --out-dir "$output_dir/raw" \
   --decision-cap "$decision_cap" \
-  --attempts-per-pair 5
+  --attempts-per-pair 5 "${extra_args[@]}"

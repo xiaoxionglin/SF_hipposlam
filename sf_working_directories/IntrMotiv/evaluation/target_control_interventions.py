@@ -317,6 +317,8 @@ def run_landmark_matched_interventions(
     reward_cell=None,
     physical_horizon=None,
     discovery_multiplier=2,
+    target_regions=None,
+    branch_observer=None,
 ):
     """Execute different commands from identical engine/prefix states.
 
@@ -327,6 +329,9 @@ def run_landmark_matched_interventions(
     from sample_factory.algo.utils.make_env import make_env_func_batched
 
     n = int(cfg.Hippo_n_feature)
+    # Regions come from an independent calibration panel, never these trials.
+    # They are evaluation-only destinations and are not passed to the policy.
+    regions = validate_target_regions(target_regions or {}, n)
     if focus_target is not None and not 0 <= focus_target < n:
         raise ValueError("focus_target is outside the DG capacity")
     if focus_sources is not None and any(not 0 <= source < n for source in focus_sources):
@@ -464,17 +469,34 @@ def run_landmark_matched_interventions(
                         )
                         minimum_distance = start_distance
                         physical_contact = False
+                        region_first = {t: None for t in targets if t in regions}
+                        region_start = {t: inside_region(start_pos, regions[t]) for t in region_first}
+                        branch = None
                         for elapsed in range(1, horizon + 1):
+                            if elapsed == 1 and branch_observer is not None:
+                                h_source = actor.forward_head(prepare_and_normalize_obs(actor, obs))
                             _, out, state = encode(obs, state, command)
+                            if elapsed == 1 and branch_observer is not None:
+                                branch = dict(source=source, repeat=rep, prefix_seed=seed, command=command,
+                                              prefix=list(prefix), head=h_source.detach().clone(),
+                                              core_output=out.detach().clone(), state=state.detach().clone(),
+                                              actions=[], sensory=[], positions=[], terminal_censored=False)
                             result = actor.forward_tail(out, values_only=False, sample_actions=False)
                             prob = result["action_logits"].softmax(-1)
                             if elapsed == 1:
                                 initial_prob = prob[0].cpu().tolist()
                             action = prob.argmax(-1) if deterministic else torch.multinomial(prob, 1, generator=rng)
                             obs, done = advance(int(action.item()))
-                            if done and "pos" not in obs:
+                            # Batched environments can return the reset observation at
+                            # done. It is not a terminal sensory or physical outcome.
+                            if done:
+                                if branch is not None:
+                                    branch["terminal_censored"] = True
                                 break
                             pos = as_numpy(evaluation_pose(env, obs)[0][0]).copy()
+                            for target in region_first:
+                                if region_first[target] is None and inside_region(pos, regions[target]):
+                                    region_first[target] = elapsed
                             if reward_center is not None:
                                 minimum_distance = min(minimum_distance, float(np.linalg.norm(pos[:2] - reward_center)))
                             if reward_cell is not None:
@@ -485,6 +507,10 @@ def run_landmark_matched_interventions(
                             if done:
                                 break
                             h = actor.forward_head(prepare_and_normalize_obs(actor, obs))
+                            if branch is not None:
+                                branch["actions"].append(int(action.item()))
+                                branch["sensory"].append(h.detach().clone())
+                                branch["positions"].append(pos.tolist())
                             active = torch.nonzero(h[0, :n] > 0).flatten()
                             ambiguous_trial_observations += int(active.numel() > 1)
                             hit = int(active.item()) if active.numel() == 1 else -1
@@ -492,6 +518,8 @@ def run_landmark_matched_interventions(
                                 first_other = hit
                             if hit in first_times and first_times[hit] is None:
                                 first_times[hit] = elapsed
+                        if branch is not None:
+                            branch_observer(branch)
                         for target in targets:
                             deadline = pair_deadline(graph, source, target)
                             hit_time = first_times[target]
@@ -522,6 +550,11 @@ def run_landmark_matched_interventions(
                                     physical_entry_r200=start_distance > 200 and minimum_distance <= 200,
                                     physical_entry_r300=start_distance > 300 and minimum_distance <= 300,
                                     physical_cell_contact=physical_contact,
+                                    target_region_available=target in regions,
+                                    target_region_start_inside=region_start.get(target),
+                                    target_region_entry=(region_first.get(target) is not None
+                                                         and not region_start.get(target, False)) if target in regions else None,
+                                    target_region_first_time=region_first.get(target),
                                 )
                             )
     finally:
@@ -594,8 +627,29 @@ def run_landmark_matched_interventions(
         focus_target=focus_target,
         physical_horizon=physical_horizon,
         discovery_multiplier=discovery_multiplier,
+        physical_target_regions={str(k): list(v) for k, v in regions.items()},
+        physical_target_scope="independent calibrated regions; detector hits remain separate",
     )
     return pd.DataFrame(rows), summary
+
+
+def validate_target_regions(regions, n_nodes):
+    """Validate optional [xmin, xmax, ymin, ymax] evaluation regions."""
+    result = {}
+    for key, value in regions.items():
+        node = int(key)
+        box = np.asarray(value, dtype=float)
+        if not 0 <= node < n_nodes or box.shape != (4,) or not np.isfinite(box).all():
+            raise ValueError("Invalid target-region ID or bounds")
+        if box[0] >= box[1] or box[2] >= box[3]:
+            raise ValueError("Target-region bounds must have positive area")
+        result[node] = box.tolist()
+    return result
+
+
+def inside_region(position, region):
+    x0, x1, y0, y1 = region
+    return bool(x0 <= position[0] < x1 and y0 <= position[1] < y1)
 
 
 def run_interventions(
@@ -609,11 +663,18 @@ def run_interventions(
     local_successor_targets_only: bool = False,
     absent_options: dict | None = None,
     landmark_options: dict | None = None,
+    sensory_branch_output: pathlib.Path | None = None,
+    sensory_horizons=(1, 2, 4, 8, 16, 32, 64),
 ) -> tuple[pd.DataFrame, dict[str, object]]:
     cfg, env, env_info, actor_critic, checkpoint, device = load_policy_env(
         run_dir, decision_cap, deterministic, 0, checkpoint
     )
     if landmark_options is not None:
+        landmark_options = dict(landmark_options)
+        if sensory_branch_output is not None:
+            from sf_working_directories.IntrMotiv.evaluation.action_branch_prediction import ActionBranchPrediction
+            landmark_options["branch_observer"] = ActionBranchPrediction(
+                actor_critic, sensory_branch_output, sensory_horizons)
         return run_landmark_matched_interventions(
             cfg, env, env_info, actor_critic, checkpoint, device, decision_cap, deterministic, **landmark_options
         )
@@ -751,6 +812,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--decision-cap", type=int, default=100000)
     parser.add_argument("--attempts-per-pair", type=int, default=5)
     parser.add_argument("--deterministic", action="store_true")
+    parser.add_argument("--target-regions", type=pathlib.Path,
+                        help="Independent calibrated DG destination boxes with provenance")
+    parser.add_argument("--record-sensory-branches", action="store_true")
     return parser.parse_args()
 
 
@@ -765,6 +829,18 @@ def main() -> None:
     study_manifest = pathlib.Path(args.manifest).with_name("study_manifest.json")
     provenance = json.loads(study_manifest.read_text()) if study_manifest.is_file() else {}
     intervention = provenance.get("intervention", {})
+    regions = json.loads(args.target_regions.read_text()) if args.target_regions else None
+    if (regions is not None or args.record_sensory_branches) and intervention.get("evaluation") != "landmark-matched-commands-v1":
+        raise ValueError("Physical regions and sensory branches require exact matched commands")
+    landmark_options = {
+        key: intervention[key] for key in ("max_sources", "targets_per_source", "repeats",
+                                          "prefix_cap", "discovery_multiplier", "physical_horizon")
+        if key in intervention
+    }
+    if regions is not None:
+        if not regions.get("calibration_panel_sha256"):
+            raise ValueError("Physical target regions require independent calibration provenance")
+        landmark_options["target_regions"] = regions["regions"]
     if int(row["target_frames"]) not in intervention.get("target_frames", [75000000]):
         raise ValueError("Intervention target must match the reviewed manifest provenance")
     trials, summary = run_interventions(
@@ -783,11 +859,8 @@ def main() -> None:
             )
             if source in intervention
         },
-        landmark_options=(
-            {key: intervention[key] for key in ("max_sources", "targets_per_source", "repeats") if key in intervention}
-            if intervention.get("evaluation") == "landmark-matched-commands-v1"
-            else None
-        ),
+        landmark_options=landmark_options if intervention.get("evaluation") == "landmark-matched-commands-v1" else None,
+        sensory_branch_output=output / "sensory_branches" if args.record_sensory_branches else None,
         first_distinct=bool(intervention.get("terminate_on_first_distinct_exclusive_outcome", False)),
         observed_targets_only=bool(intervention.get("balanced_observed_alternative_targets", False)),
         local_successor_targets_only=bool(intervention.get("balanced_local_successor_targets", False)),
@@ -806,6 +879,7 @@ def main() -> None:
         checkpoint_frames=int(row["checkpoint_frames"]),
         manifest=str(pathlib.Path(args.manifest).resolve()),
         manifest_row=args.row_index,
+        physical_calibration=regions,
     )
     trials.to_csv(output / "intervention_trials.csv", index=False)
     (output / "intervention_summary.json").write_text(json.dumps(summary, indent=2) + "\n")

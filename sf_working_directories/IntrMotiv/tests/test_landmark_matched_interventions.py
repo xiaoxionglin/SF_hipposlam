@@ -109,6 +109,33 @@ def test_executes_alternative_commands_and_scores_same_destination(monkeypatch):
     assert not frame[~frame.commanded].hit.any()
 
 
+def test_physical_regions_are_separate_and_observer_records_executed_actions(monkeypatch):
+    cfg = configure_fake_runtime(monkeypatch)
+    branches = []
+    frame, summary = ev.run_landmark_matched_interventions(
+        cfg, Env(), None, Actor(), "test", torch.device("cpu"), 1000, True,
+        max_sources=1, targets_per_source=2, repeats=1, prefix_cap=4,
+        # Deliberately swap the physical destinations relative to detector IDs.
+        target_regions={1: [1.5, 2.5, -1, 1], 2: [0.5, 1.5, -1, 1]},
+        branch_observer=branches.append)
+    assert summary["exact_start_verified"]
+    assert frame[frame.commanded].hit.all()
+    assert not frame[frame.commanded].target_region_entry.any()
+    assert frame[~frame.commanded].target_region_entry.all()
+    assert len(branches) == 2
+    for branch in branches:
+        assert branch["actions"] == [branch["command"]] * len(branch["sensory"])
+        assert branch["sensory"][0][0, branch["command"]] == 1
+        assert branch["head"][0, 0] == 1  # factual starting cue
+
+
+def test_rejects_invalid_physical_regions():
+    with pytest.raises(ValueError, match="positive area"):
+        ev.validate_target_regions({1: [0, 0, 0, 1]}, 3)
+    with pytest.raises(ValueError, match="Invalid"):
+        ev.validate_target_regions({3: [0, 1, 0, 1]}, 3)
+
+
 def test_rejects_unmatched_engine_starts(monkeypatch):
     cfg = configure_fake_runtime(monkeypatch, unstable=True)
     with pytest.raises(RuntimeError, match="Nonreproducible"):
@@ -177,6 +204,7 @@ def test_observed_success_is_not_censored_by_later_termination(monkeypatch):
 
     monkeypatch.setattr(maker, "make_env_func_batched", lambda *a, **k: EarlyTerminal())
     monkeypatch.setattr(ev, "pair_deadline", lambda *a: 3)
+    branches = []
     rows, _ = ev.run_landmark_matched_interventions(
         cfg,
         Env(),
@@ -190,7 +218,10 @@ def test_observed_success_is_not_censored_by_later_termination(monkeypatch):
         targets_per_source=2,
         repeats=1,
         prefix_cap=4,
+        branch_observer=branches.append,
     )
     assert rows[rows.commanded].hit.all()
     assert not rows[rows.commanded].censored.any()
     assert rows[~rows.commanded].censored.all()
+    assert all(len(branch["actions"]) == 1 for branch in branches)
+    assert all(branch["terminal_censored"] for branch in branches)
