@@ -180,7 +180,13 @@ def test_normalization_audit_captures_live_backend_once_and_preserves_results(tm
     projection = encoder.DG_projection
     before = {key: value.clone() for key, value in encoder.state_dict().items()}
     obs = observations(6)
-    expected_features = encoder.projection_input(obs).detach()[:5]
+    # Match the rollout's batch partition. BLAS may select different kernels
+    # for six rows versus two groups of three, so bitwise report equality must
+    # compare the same arithmetic while still checking exact capture/order.
+    expected_features = torch.cat([
+        encoder.projection_input({key: value[start:start + 3] for key, value in obs.items()}).detach()
+        for start in (0, 3)
+    ])[:5]
     expected = normalization_audit.audit(expected_features, projection, 2e-4)
     checkpoint = tmp_path / "checkpoint.pth"
 

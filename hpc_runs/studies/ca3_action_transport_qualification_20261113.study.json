@@ -1,6 +1,6 @@
 {
   "schema": "intrmotiv/study/v1",
-  "workflow_version": "1.15.3",
+  "workflow_version": "1.16.0",
   "study_id": "ca3_action_transport_qualification_20261113",
   "description": "Eight short native qualifications, one per production condition, separately accounted and not part of the 80 production cells.",
   "expected_runs": 8,
@@ -197,7 +197,8 @@
       "--ca3_state_readout_active_coeff=1.0",
       "--ca3_state_readout_zero_coeff=0.1",
       "--online_spatial_window_observations=16384",
-      "--dmlab_runfiles_path=/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_ca3_action_transport_20261113/runfiles"
+      "--dmlab_runfiles_path=/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_ca3_action_transport_20261113/runfiles",
+      "--save_initial_checkpoint=True"
     ]
   },
   "bases": [

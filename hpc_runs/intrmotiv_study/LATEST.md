@@ -1,6 +1,6 @@
 # Latest Standardized Workflow
 
-- Implementation: `1.15.3` (audit explicit writable cache/log paths and reject parent traversal)
+- Implementation: `1.16.0` (qualify fixed-DG action-memory learning and retain workspace/reload audits)
 - Study schema: `intrmotiv/study/v1`
 - Canonical package: `hpc_runs/intrmotiv_study/`
 - NEMO2 verified 1.14.0 source: `/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_merge_20260926/global_defaults_v114/hpc_runs/intrmotiv_study/`
@@ -10,6 +10,21 @@
 - NEMO2 active checkout: `/home/fr/fr_xl1014/SF_git_XXL/SF_hipposlam/` (still workflow 1.10.1 while jobs use it)
 - Canonical guide: `04_implementation/standardized_study_workflow.md`
 - Reference study: `hpc_runs/studies/graph_stabilized_recruitment.study.json`
+
+## 1.16.0 fixed-DG action-memory qualification
+
+`python -m hpc_runs.intrmotiv_study.action_memory_audit STUDY BATCH_ROOT
+--output REPORT` checks the declared fixed-DG arms against their source, initial
+and terminal checkpoints. It reuses canonical source/checkpoint discovery and
+tensor comparisons, checks frozen encoder/BatchNorm equality, and requires
+worker, critic, predictor and declared transport updates with finite sensory
+telemetry. It does not impose the unrelated external-task-vector requirements
+of `transfer_audit`. Initial checkpoints must be explicitly enabled.
+
+The eight-cell qualification remains separate from the 80 production cells.
+Exact learner reload and native sensory qualification remain independent gates.
+Remote deployment and outcomes are recorded in the action-transport execution
+record. Historical submitted StudySpecs remain unchanged.
 
 ## 1.15.3 writable path audit
 

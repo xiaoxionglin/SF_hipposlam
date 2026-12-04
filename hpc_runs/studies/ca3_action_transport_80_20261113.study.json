@@ -1,6 +1,6 @@
 {
   "schema": "intrmotiv/study/v1",
-  "workflow_version": "1.15.3",
+  "workflow_version": "1.16.0",
   "study_id": "ca3_action_transport_80_20261113",
   "description": "Eight CA3/action-memory conditions with ten matched fit/environment seeds, fixed pretrained DG and BatchNorm, original target-ID worker interface, one-step sensory prediction and closed-loop IntrMotiv control. Source and remote qualification pending; not submitted.",
   "expected_runs": 80,
@@ -194,7 +194,8 @@
       "--online_spatial_output_root=/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/SF_hipposlam/train_dir/analysis/ca3_action_transport_80_20261113/online_spatial",
       "--ca3_state_readout_active_coeff=1.0",
       "--ca3_state_readout_zero_coeff=0.1",
-      "--dmlab_runfiles_path=/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_ca3_action_transport_20261113/runfiles"
+      "--dmlab_runfiles_path=/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_ca3_action_transport_20261113/runfiles",
+      "--save_initial_checkpoint=True"
     ]
   },
   "bases": [
