@@ -1,6 +1,6 @@
 {
   "schema": "intrmotiv/study/v1",
-  "workflow_version": "1.16.0",
+  "workflow_version": "1.17.0",
   "study_id": "ca3_action_transport_80_20261113",
   "description": "Eight CA3/action-memory conditions with ten matched fit/environment seeds, fixed pretrained DG and BatchNorm, original target-ID worker interface, one-step sensory prediction and closed-loop IntrMotiv control. Source and remote qualification pending; not submitted.",
   "expected_runs": 80,
@@ -224,7 +224,8 @@
           "metadata": {
             "memory_mode": "off",
             "rank": 1,
-            "readout_hidden_size": 0
+            "readout_hidden_size": 0,
+            "auxiliary_enabled": false
           }
         },
         {
@@ -238,7 +239,8 @@
           "metadata": {
             "memory_mode": "scalar",
             "rank": 1,
-            "readout_hidden_size": 0
+            "readout_hidden_size": 0,
+            "auxiliary_enabled": true
           }
         },
         {
@@ -252,7 +254,8 @@
           "metadata": {
             "memory_mode": "parallel",
             "rank": 1,
-            "readout_hidden_size": 0
+            "readout_hidden_size": 0,
+            "auxiliary_enabled": true
           }
         },
         {
@@ -266,7 +269,8 @@
           "metadata": {
             "memory_mode": "parallel",
             "rank": 1,
-            "readout_hidden_size": 64
+            "readout_hidden_size": 64,
+            "auxiliary_enabled": true
           }
         },
         {
@@ -280,7 +284,8 @@
           "metadata": {
             "memory_mode": "per_action",
             "rank": 1,
-            "readout_hidden_size": 0
+            "readout_hidden_size": 0,
+            "auxiliary_enabled": true
           }
         },
         {
@@ -294,7 +299,8 @@
           "metadata": {
             "memory_mode": "per_action",
             "rank": 2,
-            "readout_hidden_size": 0
+            "readout_hidden_size": 0,
+            "auxiliary_enabled": true
           }
         },
         {
@@ -308,7 +314,8 @@
           "metadata": {
             "memory_mode": "per_action",
             "rank": 2,
-            "readout_hidden_size": 64
+            "readout_hidden_size": 64,
+            "auxiliary_enabled": true
           }
         },
         {
@@ -322,7 +329,8 @@
           "metadata": {
             "memory_mode": "shared",
             "rank": 1,
-            "readout_hidden_size": 0
+            "readout_hidden_size": 0,
+            "auxiliary_enabled": true
           }
         }
       ]
@@ -510,7 +518,51 @@
           }
         ]
       }
-    ]
+    ],
+    "metric_where": {
+      "action_memory_loss": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_dg_loss": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_active_loss": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_zero_loss": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_bypass_loss": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_valid_targets": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_active_fraction": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_zero_baseline": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_persistence_baseline": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_frequency_baseline": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_state_shuffle_delta": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_action_shuffle_delta": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_action_support_min": {
+        "memory_auxiliary_enabled": true
+      },
+      "action_memory_replay_max_error": {
+        "memory_auxiliary_enabled": true
+      }
+    }
   },
   "telemetry": {
     "protocol": "dg-place-fields-v1",

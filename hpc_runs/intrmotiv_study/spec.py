@@ -33,6 +33,17 @@ def _mapping(value: Any, where: str) -> dict[str, Any]:
     return dict(value)
 
 
+def metric_context(run) -> dict[str, Any]:
+    """The same declared identity and metadata used in collected metric rows."""
+    return {"run_name": run.name, "condition": run.condition, "base": run.base,
+            "seed": run.seed, **run.factors, **run.metadata}
+
+
+def metric_applies(run, metric: str, selectors: Mapping[str, Any]) -> bool:
+    context = metric_context(run)
+    return all(context.get(key) == value for key, value in selectors.get(metric, {}).items())
+
+
 def _sequence(value: Any, where: str) -> list[Any]:
     if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
         raise SpecError(f"{where} must be an array")
@@ -289,7 +300,19 @@ class StudySpec:
             telemetry=_mapping(raw.get("telemetry", {}), "telemetry"),
             study_metadata=_metadata(raw.get("metadata", {}), "metadata"),
         )
-        spec.expand_runs()  # Validate templates, argument rendering, and uniqueness now.
+        runs = spec.expand_runs()  # Validate templates, argument rendering, and uniqueness now.
+        metrics = {**_mapping(spec.analysis.get("window_metrics", {}), "analysis.window_metrics"),
+                   **_mapping(spec.analysis.get("cumulative_metrics", {}), "analysis.cumulative_metrics")}
+        selectors = _mapping(spec.analysis.get("metric_where", {}), "analysis.metric_where")
+        for metric, selector in selectors.items():
+            if metric not in metrics:
+                raise SpecError(f"analysis.metric_where references unknown metric {metric!r}")
+            selector = _mapping(selector, f"analysis.metric_where.{metric}")
+            contexts = [metric_context(run) for run in runs]
+            if not selector or any(key not in contexts[0] for key in selector):
+                raise SpecError(f"analysis.metric_where.{metric} has an empty or unknown selector")
+            if not any(all(context[key] == value for key, value in selector.items()) for context in contexts):
+                raise SpecError(f"analysis.metric_where.{metric} selects no runs")
         return spec
 
     @property

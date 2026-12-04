@@ -1,6 +1,6 @@
 # Latest Standardized Workflow
 
-- Implementation: `1.16.0` (qualify fixed-DG action-memory learning and retain workspace/reload audits)
+- Implementation: `1.17.0` (declare metric applicability and qualify fixed-DG action-memory learning)
 - Study schema: `intrmotiv/study/v1`
 - Canonical package: `hpc_runs/intrmotiv_study/`
 - NEMO2 verified 1.14.0 source: `/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_merge_20260926/global_defaults_v114/hpc_runs/intrmotiv_study/`
@@ -10,6 +10,17 @@
 - NEMO2 active checkout: `/home/fr/fr_xl1014/SF_git_XXL/SF_hipposlam/` (still workflow 1.10.1 while jobs use it)
 - Canonical guide: `04_implementation/standardized_study_workflow.md`
 - Reference study: `hpc_runs/studies/graph_stabilized_recruitment.study.json`
+
+## 1.17.0 declared metric applicability
+
+Optional `analysis.metric_where` maps metric names to exact selectors over
+run identity, factors and metadata. The collector requires histories only for
+applicable cells and emits explicit applicability flags. An inapplicable metric
+remains NaN with zero observations, never a zero-valued result. Applicable
+missing histories still fail strict common-window and full-history collection.
+Selectors must reference declared metrics/fields and select at least one cell.
+This permits a no-auxiliary baseline in a study with auxiliary diagnostics.
+
 
 ## 1.16.0 fixed-DG action-memory qualification
 

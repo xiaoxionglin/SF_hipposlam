@@ -2,6 +2,7 @@
 
 import csv
 import json
+import math
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -72,6 +73,25 @@ class LatestCommonTests(unittest.TestCase):
 
     def test_missing_metric_fails(self):
         self.write("control", [10, 20], [(10, 1), (20, 2)])
+        self.write("transfer", [10, 20], [])
+        with self.assertRaisesRegex(SpecError, "required histories"):
+            collect_online_records(self.study, self.root, latest_common=True)
+
+    def test_declared_metric_applicability_preserves_absence_without_zero_fill(self):
+        self.study.analysis["metric_where"] = {"score": {"base": "transfer"}}
+        self.write("control", [10, 20], [])
+        self.write("transfer", [10, 20], [(10, 1), (20, 3)])
+        rows = collect_online_records(self.study, self.root, latest_common=True,
+                                      history_output_dir=self.root / "histories")
+        self.assertFalse(rows[0]["score__applicable"])
+        self.assertTrue(math.isnan(rows[0]["score"]))
+        self.assertEqual(rows[0]["score__n"], 0)
+        self.assertTrue(rows[1]["score__applicable"])
+        self.assertEqual(rows[1]["score"], 2)
+
+    def test_applicable_missing_metric_still_fails_with_a_selector(self):
+        self.study.analysis["metric_where"] = {"score": {"base": "transfer"}}
+        self.write("control", [10, 20], [])
         self.write("transfer", [10, 20], [])
         with self.assertRaisesRegex(SpecError, "required histories"):
             collect_online_records(self.study, self.root, latest_common=True)

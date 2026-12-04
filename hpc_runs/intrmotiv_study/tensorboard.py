@@ -12,7 +12,7 @@ from statistics import fmean
 from typing import Any, Iterable, Mapping
 
 from .discovery import discover_run_directories
-from .spec import SpecError, StudySpec
+from .spec import SpecError, StudySpec, metric_applies
 
 
 def mean_in_window(events: Iterable[Any], low: int, high: int) -> tuple[float, int]:
@@ -95,7 +95,12 @@ def collect_online_records(
     run_directories = discover_run_directories(study, batch_root, run_discovery_mode=run_discovery_mode)
 
     runs = study.expand_runs()
-    required = {step_tag, *window_metrics.values(), *cumulative_metrics.values()}
+    selectors = analysis.get("metric_where", {})
+    required = {
+        run.name: {step_tag, *(tag for metric, tag in {**window_metrics, **cumulative_metrics}.items()
+                              if metric_applies(run, metric, selectors))}
+        for run in runs
+    }
     backend = loader_backend or analysis.get("loader_backend", "thread")
     if backend not in ("thread", "process"):
         raise SpecError("analysis.loader_backend must be thread or process")
@@ -114,7 +119,7 @@ def collect_online_records(
                 run.name,
                 run_directories[run.name],
                 step_tag,
-                required,
+                required[run.name],
                 scalar_size_guidance,
                 latest_common or history_output_dir is not None,
             ): index
@@ -171,17 +176,25 @@ def collect_online_records(
             "run_dir": str(run_dir),
         }
         for metric, tag in window_metrics.items():
-            if tag not in histories:
+            applies = metric_applies(run, metric, selectors)
+            if metric in selectors:
+                row[f"{metric}__applicable"] = applies
+            if not applies or tag not in histories:
                 row[metric], row[f"{metric}__n"] = math.nan, 0
             else:
                 row[metric], row[f"{metric}__n"] = mean_in_window(histories[tag], low, high)
         for metric, tag in cumulative_metrics.items():
-            if tag not in histories:
+            applies = metric_applies(run, metric, selectors)
+            if metric in selectors:
+                row[f"{metric}__applicable"] = applies
+            if not applies or tag not in histories:
                 row[metric], row[f"{metric}__step"] = math.nan, 0
             else:
                 row[metric], row[f"{metric}__step"] = latest_at_or_before(histories[tag], high)
         if latest_common:
             for metric in window_metrics:
+                if not metric_applies(run, metric, selectors):
+                    continue
                 if row[f"{metric}__n"] == 0 or not math.isfinite(row[metric]):
                     raise SpecError(f"run {run.name!r} has no finite {metric!r} mean in {low}--{high}")
         records.append(row)
