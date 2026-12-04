@@ -1,14 +1,14 @@
 {
   "schema": "intrmotiv/study/v1",
-  "workflow_version": "1.17.0",
+  "workflow_version": "1.17.1",
   "study_id": "ca3_action_transport_80_20261113",
-  "description": "Eight CA3/action-memory conditions with ten matched fit/environment seeds, fixed pretrained DG and BatchNorm, original target-ID worker interface, one-step sensory prediction and closed-loop IntrMotiv control. Source and remote qualification pending; not submitted.",
+  "description": "Eight CA3/action-memory conditions with ten matched learning seeds, fixed pretrained DG and BatchNorm, original target-ID worker interface, one-step sensory prediction and closed-loop IntrMotiv control. All short training, reload, tensor and native evaluation release gates passed; exactly 80 production cells.",
   "expected_runs": 80,
   "metadata": {
     "scientific_source_commit": "9b208571114e138355d01738e9ec6541a0ec9c3f",
     "production_cells": 80,
-    "release_ready": false,
-    "source_checkpoint_verification": "source hashes and native learned-source gate 9011145 passed; replacement short-training terminal audit pending",
+    "release_ready": true,
+    "source_checkpoint_verification": "Source hashes and learned-source gate 9011145 passed; all 8 short runs, formal tensor audits and exact reloads passed; all 16 spatial snapshots collected; native common-panel and executed-branch gate 9012107 and cache/config gate 9012268 passed.",
     "source_dg_replication": "one fixed learned C15 seed99 DG shared across all ten training seeds",
     "worker_initialization": "fresh matched workers; not a pretrained-worker transfer claim",
     "arm8_rationale": "shared rank1 commuting order control; command PI changes passive-graph admission",
@@ -18,10 +18,17 @@
     "runtime_release_root": "/work/classic/fr_xl1014-corridor-geometry/IntrMotiv/source_ca3_action_transport_20261113",
     "source_checkpoint_sha256": "f47335baed6ecc7deb322c2b371f44fdcfc3c6e3a4caf1501eeddd86cc5ea9f8",
     "source_config_sha256": "920ce4e6093eeeaeca8684dd9bcb80b8a805cb4c15dff10e39b2917fc05c07f4",
-    "runtime_implementation_commit": "78478e17f3f7b1562471aaf7768ed864aee352c4",
+    "runtime_implementation_commit": "9325eb3c2dfe489bafd1df9e132576ef73904855",
     "primary_prediction_contrast": "TAG_R2 minus PAR_LINEAR at terminal age: DG active-coordinate MSE at one step; recursive horizon 8 is secondary",
     "control_contrast_scope": "common calibrated target IDs, fixed prefix seeds/action words and 256-decision horizon; physical entries and detector hits separate",
-    "replication_unit": "ten matched training seeds; evaluation timesteps and command branches are not independent training replicates"
+    "replication_unit": "ten matched training seeds; evaluation timesteps and command branches are not independent training replicates",
+    "initial_bookkeeping": "DG-only initializer resets six recruitment/version counters; fixed sensory tensors equal source and complete encoder remains frozen",
+    "qualified_training_commit": "cfeb91c4afe7ca0e0a3b0ddaa4193067f414c69e",
+    "qualification_resource_measurements": "8 CPU32/64G runs completed at 1114112 frames, 10m46s-17m20s, 19.1-21.2 GiB RSS; candidate CPU32/64G/48h budget",
+    "same_policy_scope": "own-policy telemetry and common factual-panel prediction are analyzed separately",
+    "composition_scope": "panel-calibration holdout is not prior-online-training holdout; separately accounted fixed-data refits are needed for strict unseen-composition claims",
+    "environment_seed_scope": "Sample Factory seeds native environment streams by env_id 0..63, shared across every training seed and condition; seed factor replicates learning initialization and optimization, not environment layouts",
+    "native_evaluation_qualification": "9012107: all 8 models have identical encoded sensory features; frozen models/graphs and pose exclusion pass; 4 matched starts reproduce exactly; mechanics qualification only"
   },
   "training": {
     "mode": "sample_factory",
