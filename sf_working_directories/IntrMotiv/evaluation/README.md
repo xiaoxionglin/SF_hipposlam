@@ -202,3 +202,17 @@ artifacts described in `05_plans/reusable_evaluation_and_diagnostics_plan.md`.
 Do not compare coverage measurements across `physical_episode` and
 `telemetry_window` scope. The report records the source tag and scope for each
 run so that this incompatibility remains visible.
+
+Per-row factual recording uses the canonical submitter's
+`--record-observation-panel-dir DIR`. Each selected row receives a unique
+`<label_suffix>.npz`, with overwrite/path checks before submission. The thin
+`hpc_runs/run_ca3_action_field_analysis.sh` adapter runs the canonical collector
+then terminal prediction diagnostics on that same recorded rollout. It derives
+the immutable study identity from the manifest, partitions calibration/test by
+episode, and preserves every horizon and failed/unsupported denominator.
+
+`hpc_runs/ca3_action_control_analysis.py` aggregates the common-prefix trial and
+executed-sensory outputs by paired learning seed. It requires the complete study,
+terminal manifest and sealed prefix panel. Unobserved future sensory outcomes
+remain explicit; observed-only errors are separate from complete-panel errors.
+Physical entry, DG hits and command sensitivity remain distinct.

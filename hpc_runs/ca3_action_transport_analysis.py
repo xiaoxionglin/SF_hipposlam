@@ -27,6 +27,22 @@ COUNTS = ("rows", "coordinates", "active_coordinates", "active_events", "nonfini
 AUXILIARY_MODELS = {"trained_model", "candidate_action_relabel_control"}
 
 
+def paired_bootstrap_intervals(detailed, summaries, group_fields, expected_replicates):
+    """Attach pointwise intervals to complete paired learning-seed contrasts."""
+    values = defaultdict(list)
+    identity = [*group_fields, "contrast", "metric"]
+    for row in detailed:
+        values[tuple(row[field] for field in identity)].append(row["value"])
+    for row in summaries:
+        row["status"] = "complete" if row["n_missing"] == 0 else "undefined_incomplete_or_inapplicable"
+        row["ci95_low"] = row["ci95_high"] = math.nan
+        if row["n"] == expected_replicates and row["n"] > 1:
+            samples = np.asarray(values[tuple(row[field] for field in identity)])
+            indices = np.random.default_rng(20261113).integers(0, len(samples), size=(10000, len(samples)))
+            low, high = np.quantile(samples[indices].mean(1), [.025, .975])
+            row.update(ci95_low=float(low), ci95_high=float(high))
+
+
 def finite_json(value):
     if isinstance(value, dict):
         return {key:finite_json(item) for key,item in value.items()}
@@ -134,17 +150,7 @@ def aggregate_reports(study, reports, *, data_regime="common"):
         row["availability_counts"]=dict(availability[tuple(row[field] for field in [*groups,"condition"])])
     paired, contrasts=linear_contrasts(records,list(METRICS),groups,["seed"],
                                       study.analysis["contrasts"],require_complete=True)
-    values=defaultdict(list)
-    for row in paired:
-        values[tuple(row[field] for field in [*groups,"contrast","metric"])].append(row["value"])
-    for row in contrasts:
-        row["status"]="complete" if row["n_missing"]==0 else "undefined_incomplete_or_inapplicable"
-        row["ci95_low"]=row["ci95_high"]=math.nan
-        if row["n"]==len(study.seeds) and row["n"]>1:
-            samples=np.asarray(values[tuple(row[field] for field in [*groups,"contrast","metric"])])
-            indices=np.random.default_rng(20261113).integers(0,len(samples),size=(10000,len(samples)))
-            low,high=np.quantile(samples[indices].mean(1),[.025,.975])
-            row.update(ci95_low=float(low),ci95_high=float(high))
+    paired_bootstrap_intervals(paired, contrasts, groups, len(study.seeds))
     return dict(records=records,condition_summary=condition,paired_contrasts=paired,
                 contrast_summary=contrasts,resources=resources)
 

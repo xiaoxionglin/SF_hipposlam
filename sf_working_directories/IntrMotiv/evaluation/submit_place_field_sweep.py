@@ -106,6 +106,26 @@ def safe_job_name(prefix: str, label: str) -> str:
     return f"{prefix}-{clean}"[:120]
 
 
+def recording_paths(rows, single=None, directory=None, workspace_root=None):
+    """Assign a unique factual panel to each selected manifest row."""
+    if single is not None and directory is not None:
+        raise ValueError("Choose one panel path or a per-row panel directory")
+    if single is not None and len(rows) != 1:
+        raise ValueError("Exactly one job may write a common observation panel")
+    paths = []
+    for row in rows:
+        if directory is not None and (pathlib.Path(row.label).name != row.label or row.label in {'.','..'}):
+            raise ValueError("Panel labels must be plain file names")
+        candidate = pathlib.Path(directory) / (row.label + '.npz') if directory is not None else single
+        path = workspace_path(candidate, "Recorded observation panel", workspace_root) if candidate is not None else None
+        if path is not None and path.exists():
+            raise FileExistsError(path)
+        paths.append(path)
+    if len({path for path in paths if path is not None}) != sum(path is not None for path in paths):
+        raise ValueError("Manifest rows must not share a panel output")
+    return paths
+
+
 def build_sbatch_command(
     *,
     row: ManifestRow,
@@ -226,6 +246,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--pause-between", type=float, default=1.0)
     panel = parser.add_mutually_exclusive_group()
     panel.add_argument("--record-observation-panel", type=pathlib.Path)
+    panel.add_argument("--record-observation-panel-dir", type=pathlib.Path,
+                       help="Record one uniquely named factual panel per selected manifest row")
     panel.add_argument("--replay-observation-panel", type=pathlib.Path)
     parser.add_argument(
         "--runner",
@@ -248,10 +270,7 @@ def main() -> None:
     runner = args.runner.expanduser().resolve(strict=True)
     rows = load_manifest(manifest, workspace_root)
     chosen = [rows[index] for index in selected_indices(args.row, len(rows))]
-    if args.record_observation_panel and len(chosen) != 1:
-        raise ValueError("Exactly one job may write a common observation panel")
-    if args.record_observation_panel and args.record_observation_panel.exists():
-        raise FileExistsError(args.record_observation_panel)
+    recordings = recording_paths(chosen, args.record_observation_panel, args.record_observation_panel_dir, workspace_root)
     if args.replay_observation_panel and not args.replay_observation_panel.is_file():
         raise FileNotFoundError(args.replay_observation_panel)
     commands = [
@@ -267,12 +286,12 @@ def main() -> None:
             max_num_frames=args.max_num_frames,
             job_name_prefix=args.job_name_prefix,
             workspace_root=workspace_root,
-            record_observation_panel=args.record_observation_panel,
+            record_observation_panel=recording,
             replay_observation_panel=args.replay_observation_panel,
             coverage_episodes=args.coverage_episodes,
             random_coverage=args.random_coverage,
         )
-        for row in chosen
+        for row, recording in zip(chosen, recordings)
     ]
     print(f"Validated {len(commands)} ordinary Slurm job(s); no arrays or dependencies.")
     for command in commands:
@@ -284,9 +303,9 @@ def main() -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     for name in ("raw", "slurm", "tmp", "dmlab_cache", "cache", "wandb"):
         (output_dir / name).mkdir(parents=True, exist_ok=True)
-    timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     record_path = output_dir / f"submission_manifest_{timestamp}.tsv"
-    with record_path.open("w", newline="") as stream:
+    with record_path.open("x", newline="") as stream:
         fieldnames = ("row_index", "label_suffix", "job_id", "command")
         writer = csv.DictWriter(stream, delimiter="\t", fieldnames=fieldnames)
         writer.writeheader()

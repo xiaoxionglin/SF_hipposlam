@@ -7,6 +7,7 @@ from sf_working_directories.IntrMotiv.evaluation.submit_place_field_sweep import
     ManifestRow,
     build_sbatch_command,
     parse_job_id,
+    recording_paths,
     selected_indices,
 )
 
@@ -73,6 +74,21 @@ def test_parse_job_id():
     assert parse_job_id("Submitted batch job 7975111\n") == "7975111"
     with pytest.raises(RuntimeError):
         parse_job_id("submission failed")
+
+
+def test_per_row_recordings_are_unique_workspace_paths_and_never_overwrite(tmp_path):
+    rows = [ManifestRow(i, {"label_suffix": label}) for i, label in enumerate(("a", "b"))]
+    paths = recording_paths(rows, directory=tmp_path/'panels', workspace_root=tmp_path)
+    assert paths == [tmp_path/'panels/a.npz', tmp_path/'panels/b.npz']
+    paths[0].parent.mkdir(); paths[0].touch()
+    with pytest.raises(FileExistsError):
+        recording_paths(rows, directory=tmp_path/'panels', workspace_root=tmp_path)
+    with pytest.raises(ValueError, match='Exactly one'):
+        recording_paths(rows, single=tmp_path/'single.npz', workspace_root=tmp_path)
+    with pytest.raises(ValueError, match='plain file names'):
+        recording_paths([ManifestRow(0, {"label_suffix": '../outside'})], directory=tmp_path, workspace_root=tmp_path)
+    with pytest.raises(ValueError, match='must not share'):
+        recording_paths([rows[1],rows[1]], directory=tmp_path, workspace_root=tmp_path)
 
 
 def test_episode_coverage_flags_exported_to_canonical_worker(tmp_path):
