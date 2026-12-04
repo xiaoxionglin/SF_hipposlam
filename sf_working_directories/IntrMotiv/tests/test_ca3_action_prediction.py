@@ -135,3 +135,17 @@ def test_silent_gaps_separate_surviving_trace_from_expiry_and_reset():
     assert rows['DG_silent_gap_within_trace']==2  # gap 2 or 3, not the next episode's reset
     assert rows['long_DG_silent_gap']==1  # gap 4: finite trace is now empty
     assert report['silent_gap_scope']['DG_silent_gap_within_trace']==[2,3]
+
+
+def test_learned_map_inspection_preserves_weights_and_shared_rank_one_commutes():
+    from sf_working_directories.IntrMotiv.evaluation.ca3_action_prediction import transport_diagnostics
+    from sf_working_directories.IntrMotiv.dmlab.ca3_action_memory import LowRankActionTransport
+    mem=memory()
+    mem.mode='shared';mem.transport=LowRankActionTransport(4,1,5,'shared')
+    before={key:value.clone() for key,value in mem.state_dict().items()}
+    result=transport_diagnostics(mem)
+    assert result['nominal_rank']==1 and len(result['matrices_by_action'])==5
+    assert max(row['frobenius_norm'] for row in result['commutators'])<1e-12
+    assert all(torch.equal(value,mem.state_dict()[key]) for key,value in before.items())
+    mem.mode='per_action';mem.transport=LowRankActionTransport(4,1,5,'per_action')
+    assert max(row['frobenius_norm'] for row in transport_diagnostics(mem)['commutators'])>1e-8

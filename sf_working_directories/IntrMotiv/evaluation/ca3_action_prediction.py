@@ -50,6 +50,33 @@ def export_encoded_panel(path, head, actions, dones, metadata):
     return file_sha256(path)
 
 
+@torch.no_grad()
+def transport_diagnostics(memory):
+    """Inspect learned maps in their stored tag basis, without pose fitting.
+
+    Singular values are coordinate-dependent magnitudes, not physical gains.
+    Re-evaluating the small canonical module in float64 distinguishes the
+    shared-rank-one commuting control from float32 roundoff.
+    """
+    if memory.transport is None:
+        return None
+    transport = copy.deepcopy(memory.transport).double()
+    matrices = transport.matrices()[:memory.action_count].cpu()
+    commutators = []
+    for first in range(memory.action_count):
+        for second in range(first+1, memory.action_count):
+            a, b = matrices[first], matrices[second]
+            commutators.append(dict(first_action=first, second_action=second,
+                                    frobenius_norm=float(torch.linalg.matrix_norm(a@b-b@a))))
+    eigenvalues = torch.linalg.eigvals(matrices)
+    return dict(mode=memory.mode, nominal_rank=int(transport.factor_a.shape[-2]),
+        matrices_by_action=matrices.tolist(), initial_tag=memory.initial_tag.cpu().tolist(),
+        singular_values=torch.linalg.svdvals(matrices).tolist(),
+        eigenvalues_real=eigenvalues.real.tolist(), eigenvalues_imag=eigenvalues.imag.tolist(),
+        commutators=commutators,
+        scope='Stored tag coordinates; no geometric coordinate change or pose supervision; magnitudes depend on this basis.')
+
+
 def valid_starts(valid, done, episode, horizon, selected_episodes):
     """Every observation and action in a forecast stays in one valid episode."""
     if horizon < 1 or len(valid) != len(done) or len(valid) != len(episode):
@@ -397,6 +424,7 @@ def main():
                   "checkpoint_sha256": file_sha256(checkpoint), "panel": str(args.panel),
                   "panel_sha256": panel_sha256, "streams": reports,
                   "physical_strata": strata_metadata,
+                  "learned_transport": transport_diagnostics(memory),
                   "diagnostic_source_sha256": file_sha256(__file__),
                   "pose_perturbation_leaves_policy_features_exact": pose_exclusion,
                   "resources": {"model_parameters": sum(p.numel() for p in actor.parameters()),
