@@ -73,3 +73,29 @@ def test_dg_only_source_exempts_goal_decoder_but_not_sensory_contract(tmp_path):
     config["transfer_freeze_worker"] = True
     with pytest.raises(SpecError, match="fresh worker"):
         _source(config, metadata, {}, require_goal_interface=False)
+
+
+@pytest.mark.parametrize("defect", [None, "nan", "negative_inf", "valid_anchor", "ready_threshold", "parameter"])
+def test_only_declared_unavailable_graph_entries_allow_infinity(defect):
+    from hpc_runs.intrmotiv_study.action_memory_audit import audit_model_state
+    model = {"core.policy_graph.anchor_last_score": torch.tensor([float("inf"), 0.1]),
+             "core.policy_graph.anchor_valid": torch.tensor([False, True]),
+             "core.policy_graph.prediction_absolute_threshold": torch.tensor(float("inf")),
+             "core.policy_graph.prediction_excess_threshold": torch.tensor(float("inf")),
+             "core.policy_graph.calibration_ready": torch.tensor(False),
+             "critic_linear.weight": torch.ones(2)}
+    if defect == "nan":
+        model["core.policy_graph.anchor_last_score"][0] = float("nan")
+    elif defect == "negative_inf":
+        model["core.policy_graph.anchor_last_score"][0] = -float("inf")
+    elif defect == "valid_anchor":
+        model["core.policy_graph.anchor_valid"][0] = True
+    elif defect == "ready_threshold":
+        model["core.policy_graph.calibration_ready"] = torch.tensor(True)
+    elif defect == "parameter":
+        model["critic_linear.weight"][0] = float("inf")
+    if defect:
+        with pytest.raises(SpecError, match="nonfinite"):
+            audit_model_state(model, "fixture")
+    else:
+        assert len(audit_model_state(model, "fixture")) == 3
