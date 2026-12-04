@@ -139,6 +139,23 @@ def test_rejects_invalid_physical_regions():
         ev.validate_target_regions({3: [0, 1, 0, 1]}, 3)
 
 
+def test_common_command_panel_is_independent_of_learned_graph(monkeypatch):
+    cfg = configure_fake_runtime(monkeypatch)
+    actor = Actor()
+    actor.core.policy_graph.passive_confidence.zero_()
+    actor.core.policy_graph.tctrl.fill_(999)
+    frame, summary = ev.run_landmark_matched_interventions(
+        cfg, Env(), None, actor, "test", torch.device("cpu"), 1000, True,
+        max_sources=1, targets_per_source=2, repeats=1, prefix_cap=4,
+        target_regions={0: [-.5, .5, -1, 1], 1: [.5, 1.5, -1, 1], 2: [1.5, 2.5, -1, 1]},
+        common_target_panel=True, physical_horizon=3)
+    assert set(frame.command) == {1, 2}
+    assert set(frame.deadline) == {3}
+    assert summary["paired_physical_entry_lift"] == 1
+    assert summary["command_panel_source"] == "common_calibrated_targets"
+    assert frame.prefix_actions_sha256.nunique() == 1
+
+
 def test_rejects_unmatched_engine_starts(monkeypatch):
     cfg = configure_fake_runtime(monkeypatch, unstable=True)
     with pytest.raises(RuntimeError, match="Nonreproducible"):

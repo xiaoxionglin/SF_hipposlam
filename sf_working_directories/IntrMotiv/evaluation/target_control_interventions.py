@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import os
@@ -319,6 +320,7 @@ def run_landmark_matched_interventions(
     discovery_multiplier=2,
     target_regions=None,
     branch_observer=None,
+    common_target_panel=False,
 ):
     """Execute different commands from identical engine/prefix states.
 
@@ -339,6 +341,11 @@ def run_landmark_matched_interventions(
     graph = actor.core.policy_graph
     before = {k: v.detach().clone() for k, v in actor.state_dict().items()}
     pairs = (graph.passive_confidence > 0).cpu().numpy()
+    if common_target_panel:
+        if len(regions) < 3 or physical_horizon is None or physical_horizon < 1:
+            raise ValueError("Common command panel requires at least three calibrated targets and a fixed horizon")
+        pairs = np.zeros((n, n), dtype=bool)
+        pairs[:, sorted(regions)] = True
     np.fill_diagonal(pairs, False)
     rows, panel, missing = [], {}, []
     decisions = 0
@@ -427,6 +434,11 @@ def run_landmark_matched_interventions(
                             else:
                                 targets = []
                         else:
+                            # Deterministic rotation exposes the same calibrated
+                            # destinations across repeats and across models.
+                            if common_target_panel and targets:
+                                start = len(panel.get(source, [])) * targets_per_source % len(targets)
+                                targets = targets[start:] + targets[:start]
                             targets = targets[:targets_per_source]
                         if len(targets) >= 2 and len(panel.get(source, [])) < repeats:
                             panel.setdefault(source, []).append((seed, list(prefix), targets, signature(obs, state)))
@@ -440,7 +452,8 @@ def run_landmark_matched_interventions(
                     break
             for source, starts in sorted(panel.items()):
                 for rep, (seed, prefix, targets, reference) in enumerate(starts):
-                    horizon = max(pair_deadline(graph, source, t) for t in targets)
+                    horizon = (physical_horizon if common_target_panel
+                               else max(pair_deadline(graph, source, t) for t in targets))
                     if physical_horizon is not None:
                         horizon = max(horizon, physical_horizon)
                     cost = len(targets) * (len(prefix) + horizon)
@@ -521,7 +534,7 @@ def run_landmark_matched_interventions(
                         if branch is not None:
                             branch_observer(branch)
                         for target in targets:
-                            deadline = pair_deadline(graph, source, target)
+                            deadline = physical_horizon if common_target_panel else pair_deadline(graph, source, target)
                             hit_time = first_times[target]
                             hit = hit_time is not None and hit_time <= deadline
                             censored = not hit and done and elapsed < deadline
@@ -530,6 +543,7 @@ def run_landmark_matched_interventions(
                                     source=source,
                                     repeat=rep,
                                     prefix_seed=seed,
+                                    prefix_actions_sha256=hashlib.sha256(np.asarray(prefix, dtype=np.int64).tobytes()).hexdigest(),
                                     command=command,
                                     target=target,
                                     initial_action_probabilities=json.dumps(initial_prob),
@@ -639,6 +653,7 @@ def run_landmark_matched_interventions(
         discovery_multiplier=discovery_multiplier,
         physical_target_regions={str(k): list(v) for k, v in regions.items()},
         physical_target_scope="independent calibrated regions; detector hits remain separate",
+        command_panel_source="common_calibrated_targets" if common_target_panel else "model_passive_graph",
     )
     return pd.DataFrame(rows), summary
 
@@ -844,7 +859,7 @@ def main() -> None:
         raise ValueError("Physical regions and sensory branches require exact matched commands")
     landmark_options = {
         key: intervention[key] for key in ("max_sources", "targets_per_source", "repeats",
-                                          "prefix_cap", "discovery_multiplier", "physical_horizon")
+                                          "prefix_cap", "discovery_multiplier", "physical_horizon", "common_target_panel")
         if key in intervention
     }
     if regions is not None:
