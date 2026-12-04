@@ -213,7 +213,7 @@ def evaluate_stream(memory, predictor, dg, bypass, actions, valid, done, episode
                     models.append("candidate_action_relabel_control")
             empty = np.empty((0, memory.n_dg))
             for name in models:
-                for stratum in ("all", "long_DG_silent_gap", "absent_from_calibration_action_words", *supplied_strata):
+                for stratum in ("all", "DG_silent_gap_within_trace", "long_DG_silent_gap", "absent_from_calibration_action_words", *supplied_strata):
                     rows.append(dict(horizon=horizon, model=name, stratum=stratum,
                         status="no_valid_test_windows", bypass_mse=None,
                         nonfinite_bypass_prediction_rows=0, **sensory_metrics(empty, empty)))
@@ -250,6 +250,8 @@ def evaluate_stream(memory, predictor, dg, bypass, actions, valid, done, episode
                 altered = torch.cat(relabeled_predictions).cpu().numpy()
                 alternatives["candidate_action_relabel_control"] = (altered[:, :memory.n_dg], altered[:, memory.n_dg:])
         masks = {"all": np.ones(len(test), dtype=bool),
+                 "DG_silent_gap_within_trace": ((np.asarray(silent_gaps)[test] >= memory.repeat)
+                                                & (np.asarray(silent_gaps)[test] < memory.expanded)),
                  "long_DG_silent_gap": np.asarray(silent_gaps)[test] >= memory.expanded,
                  "absent_from_calibration_action_words": np.asarray([
                      tuple(actions[t:t + horizon].cpu().tolist()) not in training_words for t in test
@@ -271,6 +273,8 @@ def evaluate_stream(memory, predictor, dg, bypass, actions, valid, done, episode
             "missing_certified_strata": sorted({"free_space", "wall_contact", "repeated_landmark", "loop_route_merge"} - set(supplied_strata)),
             "scope": "factual common-panel prediction; no executed alternate-command evidence",
             "action_word_scope": "absence from calibration panel is not absence from prior online training",
+            "silent_gap_scope": {"DG_silent_gap_within_trace": [memory.repeat, memory.expanded - 1],
+                                 "long_DG_silent_gap": f"at least {memory.expanded} decisions; landmark trace expired"},
             "action_control": {"permutation": relabel.cpu().tolist(), "supported_actions": supported,
                                "scope": "wrong candidate action words scored against factual outcomes; not alternate-action labels"},
             "state_only_baseline": "train-only affine ridge 0.001 with recursive DG and bypass, not parameter matched"}

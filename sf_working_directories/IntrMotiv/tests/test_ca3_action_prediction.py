@@ -122,3 +122,16 @@ def test_observation_panel_uses_declared_workspace_and_rejects_symlink_escape(tm
     (workspace / "escape").symlink_to(outside, target_is_directory=True)
     with pytest.raises(ValueError, match="must be under"):
         save_panel(workspace / "escape" / "panel.npz", {"actions": [np.array([1])]})
+
+
+def test_silent_gaps_separate_surviving_trace_from_expiry_and_reset():
+    mem=memory()
+    dg=torch.zeros(12,2);dg[[0,6],0]=1
+    done=np.zeros(12,bool);done[[5,11]]=True
+    report=evaluate_stream(mem,None,dg,torch.zeros(12,1),torch.arange(12)%5,
+        np.ones(12,bool),done,np.repeat([0,1],6),[0],[1],horizons=[1])
+    rows={r['stratum']:r['rows'] for r in report['metrics'] if r['model']=='zero'}
+    assert rows['all']==5
+    assert rows['DG_silent_gap_within_trace']==2  # gap 2 or 3, not the next episode's reset
+    assert rows['long_DG_silent_gap']==1  # gap 4: finite trace is now empty
+    assert report['silent_gap_scope']['DG_silent_gap_within_trace']==[2,3]
