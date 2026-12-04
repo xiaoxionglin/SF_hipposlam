@@ -22,6 +22,10 @@ The audit also distinguishes the graph's three declared positive-infinity
 unavailable-state buffers from nonfinite learned parameters; invalid anchors
 and uncalibrated thresholds retain their explicit sentinels. NaN, negative
 infinity and nonfinite available entries still fail.
+The fixed legacy-batch, recruitment-disabled audit records six zero-initialized
+recruitment/version counters separately from source sensory tensors; all other
+encoder tensors must match the source, and the complete encoder state must
+remain unchanged during qualification.
 
 ## 1.17.0 declared metric applicability
 

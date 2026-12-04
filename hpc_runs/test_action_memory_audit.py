@@ -99,3 +99,26 @@ def test_only_declared_unavailable_graph_entries_allow_infinity(defect):
             audit_model_state(model, "fixture")
     else:
         assert len(audit_model_state(model, "fixture")) == 3
+
+
+@pytest.mark.parametrize("defect", [None, "source_feature_mean", "counter_not_reset", "counter_changed_during_training"])
+def test_source_recruitment_counters_reset_but_sensory_map_stays_exact(defect):
+    source, initial, terminal = fixture()
+    key = "encoder.DG_projection.weight_generation"
+    source[key] = torch.tensor(16)
+    initial["model"][key] = torch.tensor(0)
+    terminal["model"][key] = torch.tensor(0)
+    if defect == "source_feature_mean":
+        name = "encoder.DG_projection.feature_running_mean"
+        source[name] = torch.ones(2)
+        initial["model"][name] = terminal["model"][name] = torch.zeros(2)
+    elif defect == "counter_not_reset":
+        initial["model"][key] = terminal["model"][key] = torch.tensor(16)
+    elif defect == "counter_changed_during_training":
+        terminal["model"][key] = torch.tensor(1)
+    if defect:
+        with pytest.raises(SpecError):
+            audit_tensors(source, initial, terminal, "per_action")
+    else:
+        result = audit_tensors(source, initial, terminal, "per_action")
+        assert result["source_bookkeeping_reset_tensors"] == [key]

@@ -54,7 +54,18 @@ def audit_tensors(source, initial, terminal, mode):
     sentinels = {label: audit_model_state(model, label)
                  for label, model in (("initial", before), ("terminal", after))}
     _require(not initial["optimizer"]["state"], "initial optimizer is not fresh")
-    _require(not _changes(source, before, ("encoder.",)), "source encoder was not loaded exactly")
+    # DG-only transfer copies projection/BN, while a fresh learner starts its
+    # recruitment/version bookkeeping at zero. These counters do not change
+    # the fixed legacy-batch sensory map. All remaining encoder tensors,
+    # including the ImageNet trunk and every BN buffer, must match the source.
+    reset_names = {"encoder.DG_projection." + suffix for suffix in (
+        "recruitment_activation_counts", "recruitment_committed", "recruitment_count",
+        "recruitment_row_counts", "statistics_generation", "weight_generation")}
+    source_changes = _changes(source, before, ("encoder.",))
+    _require(not (set(source_changes) - reset_names),
+             f"source sensory encoder was not loaded exactly: {sorted(set(source_changes) - reset_names)}")
+    for key in set(before) & reset_names:
+        _require(not bool(before[key].ne(0).any()), f"source bookkeeping was not reset: {key}")
     _require(not _changes(before, after, ("encoder.",)), "frozen encoder or BatchNorm changed")
     worker = _changes(before, after, WORKER)
     _require(worker, "worker did not learn")
@@ -67,7 +78,7 @@ def audit_tensors(source, initial, terminal, mode):
     for label, keys in (("predictor", predictor), ("transport", transport)):
         changed[label] = [key for key in keys if not torch.equal(before[key], after[key])]
         _require(len(changed[label]) == len(keys), f"some {label} parameters did not learn")
-    return {"declared_graph_sentinels": sentinels, "encoder_and_bn_exact": True, "initial_optimizer_fresh": True,
+    return {"source_bookkeeping_reset_tensors": source_changes, "declared_graph_sentinels": sentinels, "encoder_and_bn_exact": True, "initial_optimizer_fresh": True,
             "worker_changed_tensors": worker, **{f"{name}_changed_tensors": keys for name, keys in changed.items()}}
 
 
@@ -109,6 +120,8 @@ def audit(study, batch_root):
                 _require(str(config.get(name)) == declared[name], f"saved configuration differs for {name}")
             _require(config["transfer_freeze_dg"] and not config["transfer_calibrate_frozen_dg"], "DG is not frozen")
             _require(config["save_initial_checkpoint"], "initial checkpoint was not requested")
+            _require(config["dg_batchnorm_semantics"] == "legacy_batch" and not config["dg_orthogonal_recruitment"],
+                     "this fixed-DG audit requires legacy-batch semantics and disabled recruitment")
             source, digest = _source(config, {**study.study_metadata, **run.metadata}, cache, require_goal_interface=False)
             first, last, frames = _selected_checkpoints(directory)
             initial, terminal = _checkpoint(first), _checkpoint(last)
