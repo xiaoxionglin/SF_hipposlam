@@ -74,7 +74,7 @@ class ActionBranchPrediction:
                 pred = values[horizon - 1:horizon].cpu().numpy()
                 self.rows.append({**identity, "horizon": horizon, "model": name, "status": "scored",
                                   "artifact": artifact, **sensory_metrics(pred[:, :n], target[:, :n]),
-                                  "bypass_mse": float(np.mean((pred[:, n:] - target[:, n:]) ** 2))})
+                                  "bypass_mse": sensory_metrics(pred[:, n:], target[:, n:])["mse"]})
         self._flush()
 
     def _flush(self):

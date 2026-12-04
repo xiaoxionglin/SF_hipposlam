@@ -47,19 +47,42 @@ def valid_starts(valid, done, episode, horizon, selected_episodes):
 def sensory_metrics(prediction, target):
     """Keep zero coordinates, active coordinates and active events separate."""
     prediction, target = np.asarray(prediction), np.asarray(target)
-    if prediction.shape != target.shape or not np.isfinite(prediction).all():
-        raise ValueError("Finite predictions must match the target shape")
+    if prediction.shape != target.shape or not np.isfinite(target).all():
+        raise ValueError("Predictions must match finite factual targets")
     active = target > 0
-    squared = (prediction - target) ** 2
+    # Recursive divergence is an outcome, not grounds for dropping that model
+    # or scoring only its surviving rows. Undefined means remain null.
+    with np.errstate(over="ignore", invalid="ignore"):
+        squared = (prediction.astype(np.float64) - target.astype(np.float64)) ** 2
     event = active.any(axis=-1)
     def mean_or_none(values):
-        return float(values.mean()) if values.size else None
+        return float(values.mean()) if values.size and np.isfinite(values).all() else None
     return {
         "rows": len(target), "coordinates": int(target.size),
         "active_coordinates": int(active.sum()), "active_events": int(event.sum()),
+        "nonfinite_prediction_rows": int((~np.isfinite(prediction).all(axis=-1)).sum()),
         "mse": mean_or_none(squared), "active_mse": mean_or_none(squared[active]),
         "zero_mse": mean_or_none(squared[~active]), "active_event_mse": mean_or_none(squared[event]),
     }
+
+
+def repeated_landmark_events(dg, done, episode, valid=None):
+    """Reappearance after at least one inactive observation in this episode."""
+    active = np.asarray(dg) > 0
+    result = np.zeros(len(active), dtype=bool)
+    seen = np.zeros(active.shape[1], dtype=bool)
+    previous = seen.copy()
+    valid = np.ones(len(active), dtype=bool) if valid is None else valid
+    for t, current in enumerate(active):
+        if t == 0 or done[t - 1] or episode[t] != episode[t - 1] or not valid[t - 1] or not valid[t]:
+            seen[:] = False
+            previous[:] = False
+        if not valid[t]:
+            continue
+        result[t] = bool((current & ~previous & seen).any())
+        seen |= current
+        previous = current.copy()
+    return result
 
 
 def fit_state_only(source, target, ridge=1e-3):
@@ -167,8 +190,13 @@ def evaluate_stream(memory, predictor, dg, bypass, actions, valid, done, episode
     fitted = fit_state_only(features[train], torch.cat((dg[train + 1], bypass[train + 1]), -1))
     frequency = dg[train + 1].mean(0)
     support = torch.bincount(actions[train].long(), minlength=memory.action_count).cpu().tolist()
+    supported = [action for action, count in enumerate(support) if count]
+    relabel = torch.arange(memory.action_count, device=device)
+    if len(supported) > 1:
+        relabel[supported] = torch.tensor(supported[1:] + supported[:1], device=device)
     rows = []
-    supplied_strata = strata or {}
+    supplied_strata = {"repeated_landmark": repeated_landmark_events(dg.cpu().numpy(), done, episode, valid),
+                       **(strata or {})}
     if any(len(mask) != count for mask in supplied_strata.values()):
         raise ValueError("Strata must align with source observations")
     for horizon in sorted(set(horizons)):
@@ -180,13 +208,16 @@ def evaluate_stream(memory, predictor, dg, bypass, actions, valid, done, episode
         if not len(test):
             rows.append({"horizon": horizon, "status": "no_valid_test_windows", "rows": 0})
             continue
-        predictions, baseline = [], []
+        predictions, relabeled_predictions, baseline = [], [], []
         for offset in range(0, len(test), batch_size):
             index = test[offset:offset + batch_size]
             word = torch.stack([actions[t:t + horizon] for t in index])
             if predictor is not None:
                 imagined = predictor.imagine(memory, scalars[index], states[index], bypass[index], word)
                 predictions.append(torch.cat((imagined[0][:, -1], imagined[1][:, -1]), -1))
+                if len(supported) > 1:
+                    changed = predictor.imagine(memory, scalars[index], states[index], bypass[index], relabel[word.long()])
+                    relabeled_predictions.append(torch.cat((changed[0][:, -1], changed[1][:, -1]), -1))
             scalar_state, bypass_state = scalars[index], bypass[index]
             for _ in range(horizon):
                 prediction = fitted(torch.cat((scalar_state.flatten(1), bypass_state), -1))
@@ -205,6 +236,9 @@ def evaluate_stream(memory, predictor, dg, bypass, actions, valid, done, episode
         if predictor is not None:
             predicted = torch.cat(predictions).cpu().numpy()
             alternatives["trained_model"] = (predicted[:, :memory.n_dg], predicted[:, memory.n_dg:])
+            if relabeled_predictions:
+                altered = torch.cat(relabeled_predictions).cpu().numpy()
+                alternatives["candidate_action_relabel_control"] = (altered[:, :memory.n_dg], altered[:, memory.n_dg:])
         masks = {"all": np.ones(len(test), dtype=bool),
                  "long_DG_silent_gap": np.asarray(silent_gaps)[test] >= memory.expanded,
                  "absent_from_calibration_action_words": np.asarray([
@@ -215,14 +249,16 @@ def evaluate_stream(memory, predictor, dg, bypass, actions, valid, done, episode
             for stratum, selected in masks.items():
                 row = dict(horizon=horizon, model=name, stratum=stratum,
                            **sensory_metrics(pred_dg[selected], target[selected]))
-                row["bypass_mse"] = (float(((pred_bypass[selected] - target_bypass[selected]) ** 2).mean())
-                                     if pred_bypass is not None and selected.any() else None)
+                row["bypass_mse"] = (sensory_metrics(pred_bypass[selected], target_bypass[selected])["mse"]
+                                     if pred_bypass is not None else None)
                 rows.append(row)
     return {"metrics": rows, "train_pairs": len(train), "training_action_support": support,
             "episode_split": {"train": sorted(train_episodes), "test": sorted(test_episodes)},
             "missing_certified_strata": sorted({"free_space", "wall_contact", "repeated_landmark", "loop_route_merge"} - set(supplied_strata)),
             "scope": "factual common-panel prediction; no executed alternate-command evidence",
             "action_word_scope": "absence from calibration panel is not absence from prior online training",
+            "action_control": {"permutation": relabel.cpu().tolist(), "supported_actions": supported,
+                               "scope": "wrong candidate action words scored against factual outcomes; not alternate-action labels"},
             "state_only_baseline": "train-only affine ridge 0.001 with recursive DG and bypass, not parameter matched"}
 
 
@@ -261,7 +297,21 @@ def main():
         if getattr(cfg, "study_id", None) != study.study_id:
             raise ValueError("Checkpoint configuration and StudySpec identities differ")
         actor.eval()
+        frozen_state = {key: value.detach().clone() for key, value in actor.state_dict().items()}
         keys = [key for key in data if key.startswith("obs_")]
+        pose_exclusion = None
+        if "obs_pos" in data or "obs_rot" in data:
+            initial_obs = {key[4:]: torch.as_tensor(data[key][0], device=device) for key in keys}
+            altered = {key: value.clone() for key, value in initial_obs.items()}
+            for key in ("pos", "rot"):
+                if key in altered:
+                    altered[key] = altered[key] + 12345
+            with torch.no_grad():
+                original_head = actor.forward_head(prepare_and_normalize_obs(actor, initial_obs))
+                altered_head = actor.forward_head(prepare_and_normalize_obs(actor, altered))
+            if not torch.equal(original_head, altered_head):
+                raise RuntimeError("Privileged evaluation pose affected policy sensory features")
+            pose_exclusion = True
         with torch.no_grad():
             encoded = torch.stack([actor.forward_head(prepare_and_normalize_obs(actor, {
                 key[4:]: torch.as_tensor(data[key][t], device=device) for key in keys
@@ -296,12 +346,16 @@ def main():
                   "checkpoint_sha256": file_sha256(checkpoint), "panel": str(args.panel),
                   "panel_sha256": file_sha256(args.panel), "streams": reports,
                   "diagnostic_source_sha256": file_sha256(__file__),
+                  "pose_perturbation_leaves_policy_features_exact": pose_exclusion,
                   "resources": {"model_parameters": sum(p.numel() for p in actor.parameters()),
                                 "transport_parameters": sum(p.numel() for p in memory.parameters()),
                                 "prediction_parameters": sum(p.numel() for p in predictor.parameters()) if predictor else 0,
                                 "additional_state_floats_per_stream": memory.state_size,
                                 "additional_worker_features": memory.feature_size},
                   "encoded_sensory_sha256": hashlib.sha256(encoded[:, :, :memory.n_dg + core.bypass_size].cpu().numpy().tobytes()).hexdigest()}
+        if any(not torch.equal(value, actor.state_dict()[key]) for key, value in frozen_state.items()):
+            raise RuntimeError("Prediction evaluation changed the frozen model or graph")
+        result["policy_and_graph_frozen"] = True
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
         if args.calibrate_target_regions is not None:

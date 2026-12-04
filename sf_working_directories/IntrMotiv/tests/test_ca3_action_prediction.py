@@ -11,7 +11,8 @@ from sf_working_directories.IntrMotiv.dmlab.ca3_action_memory import (
     ActionMemoryPrediction, FiniteActionMemory,
 )
 from sf_working_directories.IntrMotiv.evaluation.ca3_action_prediction import (
-    calibrated_target_regions, evaluate_stream, file_sha256, fit_state_only, sensory_metrics, valid_starts,
+    calibrated_target_regions, evaluate_stream, file_sha256, fit_state_only,
+    repeated_landmark_events, sensory_metrics, valid_starts,
 )
 
 
@@ -43,6 +44,13 @@ def test_recursive_windows_reject_episode_and_invalid_gaps():
     assert valid_starts(valid, done, episode, 3, [0, 1]).tolist() == []
 
 
+def test_repeated_landmark_requires_a_gap_and_cannot_cross_reset():
+    dg = np.array([[1], [1], [0], [1], [0], [1], [0], [1]])
+    done = np.array([0, 0, 0, 0, 1, 0, 0, 1], dtype=bool)
+    episode = np.array([0, 0, 0, 0, 0, 1, 1, 1])
+    assert repeated_landmark_events(dg, done, episode).tolist() == [False, False, False, True, False, False, False, True]
+
+
 def test_sparse_metrics_do_not_hide_active_error():
     target = np.zeros((4, 2)); target[0, 0] = 2
     values = sensory_metrics(np.zeros_like(target), target)
@@ -52,6 +60,13 @@ def test_sparse_metrics_do_not_hide_active_error():
     assert values["zero_mse"] == 0
     assert values["active_coordinates"] == values["active_events"] == 1
     assert sensory_metrics(np.empty((0, 2)), np.empty((0, 2)))["mse"] is None
+
+
+def test_recursive_divergence_is_retained_and_never_averaged_away():
+    values = sensory_metrics(np.array([[np.inf, 0.], [1., 0.]]), np.array([[1., 0.], [1., 0.]]))
+    assert values["rows"] == 2 and values["nonfinite_prediction_rows"] == 1
+    assert values["mse"] is None and values["active_mse"] is None
+    assert values["zero_mse"] == 0
 
 
 def test_checkpoint_digest_streams_multiple_blocks_on_python_310(tmp_path):
@@ -84,6 +99,8 @@ def test_evaluator_uses_complete_episode_split_and_train_frequency():
     counts = [row["rows"] for row in report["metrics"]
               if row.get("model") == "trained_model" and row["stratum"] == "all"]
     assert counts == [5, 3]
+    assert report["action_control"]["permutation"] == [1, 2, 3, 4, 0]
+    assert any(row.get("model") == "candidate_action_relabel_control" for row in report["metrics"])
     assert "wall_contact" in report["missing_certified_strata"]
     with pytest.raises(ValueError, match="disjoint"):
         evaluate_stream(mem, predictor, dg, bypass, actions, np.ones(12, bool), done,
